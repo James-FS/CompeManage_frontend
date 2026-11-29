@@ -205,9 +205,40 @@ describe('api.downloadFile', () => {
   })
 
   it('请求失败：关闭预览窗并抛错', async () => {
+    const win = { close: vi.fn() }
+    openSpy.mockReturnValue(win)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }))
-    await expect(api.downloadFile('/api/file/download/x', true)).rejects.toThrow('下载失败: 404')
-    expect(openSpy).toHaveBeenCalled()
+    await expect(api.downloadFile('/api/file/download/x', true)).rejects.toThrow('附件不存在或已失效')
+    expect(win.close).toHaveBeenCalledOnce()
+  })
+
+  it('网络中断也会关闭之前打开的预览窗', async () => {
+    const win = { close: vi.fn() }
+    openSpy.mockReturnValue(win)
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    await expect(api.downloadFile('/api/file/download/x')).rejects.toThrow('网络连接失败')
+    expect(win.close).toHaveBeenCalledOnce()
+    expect(blobUrlSpy).not.toHaveBeenCalled()
+  })
+
+  it.each([[401, '登录已失效'], [403, '当前无法访问此附件']])('HTTP %s 保留错误类型和问题编号', async (status, message) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>Forbidden</html>', {
+      status,
+      headers: { 'Content-Type': 'text/html', 'X-Request-ID': 'test-request-0001' },
+    })))
+    await expect(api.downloadFile('/f', false)).rejects.toMatchObject({
+      status, requestID: 'test-request-0001', message: expect.stringContaining(message),
+    })
+  })
+
+  it('预览窗口被阻止时下载文件，外站请求不带系统登录凭证', async () => {
+    openSpy.mockReturnValue(null)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob(['pdf'], { type: 'application/pdf' })))
+    vi.stubGlobal('fetch', fetchMock)
+    await api.downloadFile('https://files.example.org/work.pdf', true, '作品.pdf')
+    expect(fetchMock).toHaveBeenCalledWith('https://files.example.org/work.pdf', { headers: {} })
+    expect(click.mock.instances[0].download).toBe('作品.pdf')
   })
 
   it('内嵌预览（image/*）：新窗口指向 blob', async () => {

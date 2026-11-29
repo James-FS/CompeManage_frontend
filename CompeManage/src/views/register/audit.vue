@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search, Refresh, CircleCheck, CircleClose, Message, Iphone } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, ElPagination } from 'element-plus'
@@ -7,7 +7,7 @@ import api from '@/api/index.js'
 import ListTableCard from '@/components/ListTableCard.vue'
 import { getRegistrationAuditStatus } from '@/utils/registrationAuditStatus'
 
-let total = ref(100)
+const total = ref(0)
 const router = useRouter()
 const regList = ref([])
 
@@ -23,9 +23,28 @@ const queryForm = reactive({
   participate_type: '', // 参赛类型
 })
 const loading = ref(false)
+const listError = ref('')
+let listRequest = 0
+const tableRef = ref(null)
 const selectedRows = ref([])
 const batchRejectDialogVisible = ref(false)
 const batchRejectReason = ref('')
+const batchRunning = ref(false)
+const batchResultVisible = ref(false)
+const batchResults = ref([])
+const pendingRows = computed(() => selectedRows.value.filter((item) => item.status === 0))
+const resultCounts = computed(() => {
+  const counts = { success: 0, failed: 0, unknown: 0 }
+  for (const row of batchResults.value) counts[row.outcome]++
+  return counts
+})
+const auditResultLabels = {
+  success: { label: '成功', type: 'success' },
+  failed: { label: '失败', type: 'danger' },
+  unknown: { label: '待确认', type: 'warning' },
+}
+const localErrors = { handleErrorLocally: true }
+
 function handleReset() {
   queryForm.keyword = ''
   queryForm.status = ''
@@ -41,95 +60,90 @@ const handleSelectionChange = (val) => {
   selectedRows.value = val
 }
 
-// --- 操作逻辑 ---
-const handleQuickPass = (row) => {
-  ElMessageBox.confirm(`确认直接通过 [${row.leader_name}] 的报名申请吗？`, '快捷审核', {
+async function auditRegistration(item, status, reason) {
+  try {
+    const response = await api.auditReg({ id: item.id, status, ...(reason ? { reason } : {}) }, localErrors)
+    if (response?.code === 200 || response?.code === 0) {
+      return { outcome: 'success', message: status === 1 ? '已通过' : '已驳回' }
+    }
+  } catch (error) {
+    const response = error?.response
+    const data = response?.data
+    const statusCode = response?.status === 200 ? data?.code : response?.status
+    if (statusCode >= 400 && statusCode < 500 && statusCode !== 408) {
+      const detail = data?.message || data?.msg
+      const fallback = statusCode === 403 ? '服务器拒绝了本次审核' : '审核请求未成功'
+      return { outcome: 'failed', message: typeof detail === 'string' && detail.trim() ? detail.trim() : fallback }
+    }
+  }
+  return { outcome: 'unknown', message: '未确认审核结果，请先查看这条报名的最新状态。' }
+}
+
+async function handleQuickPass(row) {
+  const confirmed = await ElMessageBox.confirm('确认通过「' + row.leader_name + '」的报名申请吗？', '快捷审核', {
     confirmButtonText: '确定通过',
     cancelButtonText: '取消',
     type: 'success',
-  }).then(async () => {
-    try {
-      await api.auditReg({ id: row.id, status: 1 })
-      row.status = 1
-      ElMessage.success('审核已通过')
-    } catch (e) {
-      row.status = 1
-      ElMessage.warning('' + e.message)
-    }
-  })
+  }).catch(() => false)
+  if (!confirmed || batchRunning.value || row.status !== 0) return
+
+  const result = await auditRegistration(row, 1)
+  if (result.outcome === 'success') {
+    row.status = 1
+    ElMessage.success('审核已通过')
+  } else {
+    ElMessage.warning(result.message)
+    await fetchRegList()
+  }
 }
 
-const handleBatchPass = async () => {
-  if (selectedRows.value.length === 0) return ElMessage.info('请先勾选记录')
-  // 过滤出只有"待审核"状态的记录，防止对已审核的重复操作
-  const pendingItems = selectedRows.value.filter((item) => item.status === 0)
-  if (pendingItems.length === 0) return ElMessage.warning('选中的记录中没有“待审核”项')
+async function handleBatchPass() {
+  if (batchRunning.value) return
+  if (!selectedRows.value.length) return ElMessage.info('请先勾选记录')
+  const items = pendingRows.value
+  if (!items.length) return ElMessage.warning('选中的记录中没有待审核项')
 
-  ElMessageBox.confirm(`确定要批量通过选中的 ${pendingItems.length} 条待审核记录吗？`, '批量通过', {
+  const confirmed = await ElMessageBox.confirm('确定通过选中的 ' + items.length + ' 条待审核记录吗？', '批量通过', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     type: 'success',
-  }).then(async () => {
-    loading.value = true
-    try {
-      const promises = pendingItems.map((item) => api.auditReg({ id: item.id, status: 1 }))
-      await Promise.all(promises)
-
-      ElMessage.success(`成功通过 ${pendingItems.length} 条记录`)
-      selectedRows.value = [] // 清空选择
-      fetchRegList() // 刷新列表
-    } catch (error) {
-      console.error(error)
-      ElMessage.error('批量操作部分或全部失败，请刷新后重试')
-      fetchRegList()
-    } finally {
-      loading.value = false
-    }
-  })
+  }).catch(() => false)
+  if (confirmed) await runBatchAudit(items, 1)
 }
 
-const openBatchRejectDialog = () => {
-  if (selectedRows.value.length === 0) return ElMessage.warning('请先勾选记录')
+function openBatchRejectDialog() {
+  if (batchRunning.value) return
+  if (!selectedRows.value.length) return ElMessage.warning('请先勾选记录')
+  if (!pendingRows.value.length) return ElMessage.warning('选中的记录中没有待审核项')
 
-  // 过滤出只有"待审核"状态的记录
-  const pendingItems = selectedRows.value.filter((item) => item.status === 0)
-  if (pendingItems.length === 0) return ElMessage.warning('选中的记录中没有“待审核”项')
-
-  batchRejectReason.value = '' // 清空之前的理由
+  batchRejectReason.value = ''
   batchRejectDialogVisible.value = true
 }
 
-// 2. 弹窗中点击“确认驳回”：执行 API 请求
-const handleBatchReject = async () => {
-  if (!batchRejectReason.value.trim()) {
-    return ElMessage.warning('请输入驳回原因')
-  }
+async function handleBatchReject() {
+  const reason = batchRejectReason.value.trim()
+  if (!reason) return ElMessage.warning('请输入驳回原因')
+  if (!pendingRows.value.length) return ElMessage.warning('当前没有待审核记录')
+  await runBatchAudit(pendingRows.value, 2, reason)
+}
 
-  const pendingItems = selectedRows.value.filter((item) => item.status === 0)
-  loading.value = true // 开启 loading 防止重复点击
-
+async function runBatchAudit(items, status, reason) {
+  if (batchRunning.value) return
+  batchRunning.value = true
   try {
-    // 并发调用审核接口，状态传 2 (驳回)，并附带理由
-    const promises = pendingItems.map((item) =>
-      api.auditReg({
-        id: item.id,
-        status: 2,
-        reason: batchRejectReason.value,
-      }),
-    )
-
-    await Promise.all(promises)
-
-    ElMessage.success(`成功驳回 ${pendingItems.length} 条记录`)
-    batchRejectDialogVisible.value = false // 关闭弹窗
-    selectedRows.value = [] // 清空勾选
-    fetchRegList() // 刷新列表
-  } catch (error) {
-    console.error(error)
-    ElMessage.error('批量操作部分或全部失败，请刷新后重试')
-    fetchRegList()
+    // 每个请求都有独立结果，等待全部完成后再刷新报名列表。
+    batchResults.value = await Promise.all(items.map(async (item) => {
+      const result = await auditRegistration(item, status, reason)
+      if (result.outcome === 'success') item.status = status
+      return { id: item.id, comp_name: item.comp_name, leader_name: item.leader_name, ...result }
+    }))
+    batchRejectDialogVisible.value = false
+    tableRef.value?.clearSelection()
+    selectedRows.value = []
+    batchResultVisible.value = true
+    await fetchRegList()
   } finally {
-    loading.value = false
+    batchRunning.value = false
   }
 }
 
@@ -151,20 +165,19 @@ function getAdvisorName(row) {
 }
 
 async function fetchRegList() {
+  const request = ++listRequest
   loading.value = true
+  listError.value = ''
   try {
-    const response = await api.getRegList(queryForm)
-    if (response.code === 200) {
-      regList.value = response.data.list
-      total.value = response.data.total
-      console.log('API Response:', response.data) // 看看控制台里它到底是不是包含 total
-    } else {
-      ElMessage.error('获取报名列表失败: ' + response.message)
-    }
-  } catch (err) {
-    ElMessage.info('无相关数据')
+    const response = await api.getRegList(queryForm, localErrors)
+    if (request !== listRequest) return
+    if (response?.code !== 200) throw new Error('无法确认报名列表')
+    regList.value = response.data.list || []
+    total.value = response.data.total || 0
+  } catch {
+    if (request === listRequest) listError.value = '暂时无法获取最新报名列表，请重新加载。'
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -241,22 +254,28 @@ onMounted(() => {
       <template #toolbar>
         <div class="action-bar">
           <div class="left-actions">
-            <el-button type="success" plain :icon="CircleCheck" @click="handleBatchPass">
+            <el-button type="success" plain :icon="CircleCheck" :disabled="loading || batchRunning" @click="handleBatchPass">
               批量通过
             </el-button>
 
-            <el-button type="danger" plain :icon="CircleClose" @click="openBatchRejectDialog">
+            <el-button type="danger" plain :icon="CircleClose" :disabled="loading || batchRunning" @click="openBatchRejectDialog">
               批量驳回
             </el-button>
           </div>
           <div class="right-info">
             已选 <span class="num">{{ selectedRows.length }}</span> 项
           </div>
+          <span v-if="batchRunning" role="status">正在等待各条报名的审核结果…</span>
         </div>
+        <el-alert v-if="listError" class="audit-list-error" type="warning" :closable="false" show-icon>
+          {{ listError }}
+          <el-button link type="primary" :disabled="loading || batchRunning" @click="fetchRegList">重新加载</el-button>
+        </el-alert>
       </template>
       <el-table
+        ref="tableRef"
         :data="regList"
-        v-loading="loading"
+        v-loading="loading || batchRunning"
         stripe
         height="100%"
         @selection-change="handleSelectionChange"
@@ -303,13 +322,13 @@ onMounted(() => {
         <el-table-column label="操作" width="130" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link class="btn-detail" @click="NavigateToDetail(row)">详情</el-button>
-            <el-button v-if="row.status === 0" link class="btn-pass" @click="handleQuickPass(row)">
+            <el-button v-if="row.status === 0" link class="btn-pass" :disabled="batchRunning" @click="handleQuickPass(row)">
               通过
             </el-button>
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="暂无报名记录" />
+          <el-empty v-if="!listError && !loading" description="暂无报名记录" />
         </template>
       </el-table>
 
@@ -326,11 +345,12 @@ onMounted(() => {
       </template>
     </ListTableCard>
 
-    <el-dialog v-model="batchRejectDialogVisible" title="批量驳回" width="400px" align-center>
+    <el-dialog v-model="batchRejectDialogVisible" title="批量驳回" width="min(400px, 94vw)" align-center
+      :close-on-click-modal="!batchRunning" :close-on-press-escape="!batchRunning" :show-close="!batchRunning">
       <div style="margin-bottom: 12px; color: #606266; font-size: 14px">
         即将驳回
         <span style="color: #f56c6c; font-weight: bold">{{
-          selectedRows.filter((i) => i.status === 0).length
+          pendingRows.length
         }}</span>
         条待审核记录
       </div>
@@ -339,20 +359,51 @@ onMounted(() => {
         v-model="batchRejectReason"
         type="textarea"
         :rows="4"
+        :disabled="batchRunning"
         placeholder="请输入驳回原因（必填）"
       />
 
       <template #footer>
-        <el-button @click="batchRejectDialogVisible = false">取消</el-button>
-        <el-button type="danger" @click="handleBatchReject" :loading="loading">
+        <el-button :disabled="batchRunning" @click="batchRejectDialogVisible = false">取消</el-button>
+        <el-button type="danger" @click="handleBatchReject" :loading="batchRunning">
           确认驳回
         </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="batchResultVisible" title="批量审核结果" width="min(760px, 94vw)" align-center>
+      <p class="audit-result-counts" role="status">
+        成功 {{ resultCounts.success }} 条 · 失败 {{ resultCounts.failed }} 条 · 待确认 {{ resultCounts.unknown }} 条
+      </p>
+      <p v-if="resultCounts.unknown">请先查看待确认记录的最新状态，再决定是否重新审核。</p>
+      <el-table :data="batchResults" row-key="id" max-height="360">
+        <el-table-column prop="id" label="报名编号" width="92" />
+        <el-table-column prop="leader_name" label="负责人" width="100" />
+        <el-table-column prop="comp_name" label="赛事" min-width="110" show-overflow-tooltip />
+        <el-table-column label="结果" width="84">
+          <template #default="{ row }">
+            <el-tag :type="auditResultLabels[row.outcome].type">{{ auditResultLabels[row.outcome].label }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="message" label="说明" min-width="170" />
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="batchResultVisible = false">关闭</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <style scoped lang="scss">
+.audit-list-error {
+  margin-top: 12px;
+}
+
+.audit-result-counts {
+  margin-top: 0;
+  font-weight: 600;
+}
+
 .action-bar {
   display: flex;
   justify-content: space-between;

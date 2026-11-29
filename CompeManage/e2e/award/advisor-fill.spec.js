@@ -138,7 +138,7 @@ test('上传证明失败提示', async ({ page }) => {
   await dialog.locator('input[type=file]').setInputFiles({
     name: 'proof.png', mimeType: 'image/png', buffer: Buffer.from('png'),
   })
-  await toast(page, /服务器内部错误|上传失败/)
+  await expect(dialog.locator('.file-upload-field__error')).toContainText('上传失败')
 })
 
 test('上传证明成功后按钮变更换证明', async ({ page }) => {

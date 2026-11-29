@@ -12,14 +12,21 @@ import {
 import { ElMessage } from 'element-plus'
 import api from '@/api'
 import FileUploadField from '@/components/FileUploadField.vue'
+import RequestIssue from '@/components/RequestIssue.vue'
 import { fileAttachmentsToJSON, normalizeFileAttachments } from '@/utils/fileAttachments'
+import { listFeedback, submissionFeedback } from '@/utils/requestFeedback'
 
 const route = useRoute()
 const router = useRouter()
 const regID = Number(route.params.id) // 这里接收的是 报名ID
 
 const loading = ref(false)
+const detailLoaded = ref(false)
+const loadIssue = ref(null)
 const submitting = ref(false)
+const submitIssue = ref(null)
+const savedWork = { path: route.path, query: route.query }
+const registrationList = { name: 'AwardStudent', query: { tab: 'registration' } }
 const compName = ref('')
 const canSubmit = ref(false) // 是否在允许提交的时间段内
 const timeRangeText = ref('')
@@ -31,8 +38,9 @@ const workFileList = ref([]) // 作品附件(可编辑)
 // --- 1. 初始化数据 ---
 async function initData() {
   loading.value = true
+  loadIssue.value = null
   try {
-    const res = await api.getMyReg({ id: regID })
+    const res = await api.getMyReg({ id: regID }, { handleErrorLocally: true })
     if (res.code === 200 && res.data.list && res.data.list.length > 0) {
       const data = res.data.list[0] // 取第一条
       compName.value = data.comp_name
@@ -58,14 +66,16 @@ async function initData() {
       regFileList.value = parseFileString(data.reg_url)
       // work_url -> 作品附件
       workFileList.value = parseFileString(data.work_url)
+      detailLoaded.value = true
       
+    } else if (res.code === 200 && Array.isArray(res.data?.list)) {
+      loadIssue.value = { text: '未找到对应的报名记录，请返回作品提交列表核对。' }
     } else {
-      ElMessage.error('未找到该报名记录')
+      throw new Error('无法读取作品附件')
     }
 
   } catch (error) {
-    ElMessage.error('加载信息失败')
-    console.error(error)
+    loadIssue.value = listFeedback(error, '报名和作品信息')
   } finally {
     loading.value = false
   }
@@ -77,13 +87,7 @@ function parseFileString(urlStr) {
 }
 
 // 打开文件
-async function openFile(url, name = '') {
-  try {
-    await api.downloadFile(url, true, name)
-  } catch (error) {
-    ElMessage.error(error?.message || '文件打开失败')
-  }
-}
+const openFile = (file) => api.openAttachment(file.url, true, file.name)
 
 // 移除作品文件
 function removeWorkFile(index) {
@@ -92,14 +96,19 @@ function removeWorkFile(index) {
 
 // --- 3. 提交逻辑 ---
 async function submitWork() {
+  if (submitting.value || !canSubmit.value) return
+  submitIssue.value = null
   if (workFileList.value.some(file => file.status === 'uploading')) {
-    return ElMessage.warning('请等待所有作品文件上传完成')
+    submitIssue.value = { text: '请等待所有作品文件上传完成。' }
+    return
   }
   if (workFileList.value.some(file => file.status === 'error' || (!file.url && (file.raw || file.file)))) {
-    return ElMessage.warning('请重新上传失败的作品文件')
+    submitIssue.value = { text: '部分文件尚未上传成功，请在文件列表中重试。' }
+    return
   }
   if (workFileList.value.length === 0) {
-    return ElMessage.warning('请至少上传一份作品文件')
+    submitIssue.value = { text: '请至少上传一份作品文件。' }
+    return
   }
 
   submitting.value = true
@@ -107,15 +116,16 @@ async function submitWork() {
     // 拼接 URL
     const finalUrl = fileAttachmentsToJSON(workFileList.value)
     
-    await api.submitWork({
+    const response = await api.submitWork({
       reg_id: regID,
       work_attachment_url: finalUrl
-    })
+    }, { handleErrorLocally: true })
+    if (response?.code !== 200 && response?.code !== 0) throw new Error('无法确认作品提交结果')
     
     ElMessage.success('作品提交成功！')
     router.back()
   } catch (error) {
-    ElMessage.error(error.message || '提交失败')
+    submitIssue.value = submissionFeedback(error, '已保存的作品附件')
   } finally {
     submitting.value = false
   }
@@ -134,16 +144,17 @@ onMounted(() => {
       </el-button>
       <div class="header-main">
         <h2 class="page-title">{{ compName }} - 作品提交</h2>
-        <el-tag :type="canSubmit ? 'success' : 'info'" effect="dark" round>
+        <el-tag v-if="detailLoaded" :type="canSubmit ? 'success' : 'info'" effect="dark" round>
           {{ canSubmit ? '提交通道开放中' : '通道关闭' }}
         </el-tag>
       </div>
-      <div class="time-tip">
+      <div v-if="detailLoaded" class="time-tip">
         <el-icon><Timer /></el-icon> 提交时间：{{ timeRangeText }}
       </div>
     </div>
 
-    <div class="content-wrapper">
+    <RequestIssue :issue="loadIssue" retry @retry="initData" />
+    <div v-if="detailLoaded" class="content-wrapper">
       
       <el-alert
         v-if="!canSubmit"
@@ -161,7 +172,7 @@ onMounted(() => {
              v-for="(file, idx) in regFileList" 
              :key="idx" 
              class="file-box readonly"
-             @click="openFile(file.url)"
+             @click="openFile(file)"
            >
               <div class="icon-wrapper"><el-icon><Document /></el-icon></div>
               <div class="info">
@@ -187,7 +198,7 @@ onMounted(() => {
              :key="idx" 
              class="file-box work-item"
            >
-              <div class="left-part" @click="openFile(file.url)">
+              <div class="left-part" @click="file.url && openFile(file)">
                 <div class="icon-wrapper"><el-icon><Document /></el-icon></div>
                 <div class="info">
                   <div class="name" :title="file.name">{{ file.name }}</div>
@@ -218,6 +229,11 @@ onMounted(() => {
         </div>
       </div>
 
+      <RequestIssue
+        :issue="submitIssue"
+        :status-to="submitIssue?.checkRegistration ? registrationList : savedWork"
+        :status-label="submitIssue?.checkRegistration ? '查看我的报名' : '查看已保存的作品'"
+      />
       <div class="action-footer">
          <el-button size="large" @click="router.back()">取消</el-button>
          <el-button 

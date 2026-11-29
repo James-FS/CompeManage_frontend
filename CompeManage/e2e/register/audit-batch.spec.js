@@ -15,12 +15,13 @@ async function setup(page, opts = {}) {
     localStorage.setItem('role', 'school_admin')
     localStorage.setItem('userInfo', JSON.stringify({ id: 1, name: '管理员', username: 'T2023001' }))
   })
-  const state = { audits: [], lastListUrl: '' }
-  const rows = opts.rows ?? ROWS
+  const state = { audits: [], lastListUrl: '', listRequests: 0 }
+  const rows = (opts.rows ?? ROWS).map(row => ({ ...row }))
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const req = route.request(), url = new URL(req.url())
     const p = url.pathname
     if (p === '/api/reg/list') {
+      state.listRequests++
       state.lastListUrl = url.toString()
       if (opts.listFail) {
         await route.fulfill({ json: { code: 500, message: '列表服务不可用' } })
@@ -34,11 +35,19 @@ async function setup(page, opts = {}) {
       return
     }
     if (p === '/api/reg/audit') {
+      const audit = req.postDataJSON()
+      state.audits.push(audit)
       if (opts.auditFail) {
         await route.fulfill({ json: { code: 500, message: '审核服务不可用' } })
         return
       }
-      state.audits.push(req.postDataJSON())
+      const response = await opts.auditResponse?.(audit)
+      if (response) {
+        await route.fulfill(response)
+        return
+      }
+      const row = rows.find(row => row.id === audit.id)
+      if (row) row.status = audit.status
       await route.fulfill({ json: { code: 200, message: 'success', data: {} } })
       return
     }
@@ -100,7 +109,8 @@ test('快捷通过失败回滚状态并警告', async ({ page }) => {
   const firstRow = page.locator('.el-table__body tr').first()
   await firstRow.getByRole('button', { name: /通过/ }).click()
   await page.locator('.el-message-box').getByRole('button', { name: /确定|确认/ }).click()
-  await toast(page, /审核服务不可用/)
+  await toast(page, '未确认审核结果')
+  await expect(firstRow.locator('.status-dot-wrapper')).toHaveText('待审核')
 })
 
 test('批量通过与批量驳回三分支', async ({ page }) => {
@@ -120,7 +130,9 @@ test('批量通过与批量驳回三分支', async ({ page }) => {
   await msgbox.getByRole('button', { name: /确定|确认/ }).click()
   await expect.poll(() => state.audits).toHaveLength(1)
   expect(state.audits[0]).toMatchObject({ id: 1, status: 1 })
-  await toast(page, '成功通过 1 条记录')
+  const result = page.getByRole('dialog', { name: '批量审核结果' })
+  await expect(result).toContainText('成功 1 条 · 失败 0 条 · 待确认 0 条')
+  await result.getByRole('button', { name: '关闭', exact: true }).click()
 
   // 批量驳回：空选 warning → 勾选 → 弹窗 → 原因必填 → 成功
   await page.getByRole('button', { name: '批量驳回' }).click()
@@ -134,7 +146,7 @@ test('批量通过与批量驳回三分支', async ({ page }) => {
   await dialog.getByRole('button', { name: /确认驳回/ }).click()
   await expect.poll(() => state.audits).toHaveLength(2)
   expect(state.audits[1]).toMatchObject({ id: 3, status: 2, reason: '信息不全' })
-  await toast(page, '成功驳回 1 条记录')
+  await expect(result).toContainText('已驳回')
 })
 
 test('批量失败提示', async ({ page }) => {
@@ -142,5 +154,38 @@ test('批量失败提示', async ({ page }) => {
   await page.locator('.el-table__body tr').first().locator('.el-checkbox__inner').click()
   await page.getByRole('button', { name: '批量通过' }).click()
   await page.locator('.el-message-box').getByRole('button', { name: /确定|确认/ }).click()
-  await toast(page, '批量操作部分或全部失败，请刷新后重试')
+  await expect(page.getByRole('dialog', { name: '批量审核结果' })).toContainText('成功 0 条 · 失败 0 条 · 待确认 1 条')
+})
+
+test('先收到失败响应时仍等待其他记录，并逐条报告结果', async ({ page }) => {
+  let releaseSuccess
+  const slowSuccess = new Promise(resolve => { releaseSuccess = resolve })
+  try {
+    const state = await setup(page, {
+      rows: ROWS.map(row => ({ ...row, status: 0 })),
+      auditResponse: async ({ id }) => {
+        if (id === 1) return { status: 403, json: { message: '您无权审核此条记录' } }
+        if (id === 2) return { status: 504, body: '' }
+        await slowSuccess
+      },
+    })
+    await page.locator('.el-table__header .el-checkbox__inner').first().click()
+    await page.getByRole('button', { name: '批量通过' }).click()
+    await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
+    await expect.poll(() => state.audits.length).toBe(3)
+
+    const result = page.getByRole('dialog', { name: '批量审核结果' })
+    await expect(result).not.toBeVisible()
+    expect(state.listRequests).toBe(1)
+    releaseSuccess()
+
+    await expect(result).toContainText('成功 1 条 · 失败 1 条 · 待确认 1 条')
+    await expect(result.getByRole('row').filter({ hasText: '队长甲' })).toContainText('您无权审核此条记录')
+    await expect(result.getByRole('row').filter({ hasText: '队长乙' })).toContainText('待确认')
+    await expect(result.getByRole('row').filter({ hasText: '队长丙' })).toContainText('已通过')
+    await expect(page.locator('.el-message--error')).toHaveCount(0)
+    await expect.poll(() => state.listRequests).toBe(2)
+  } finally {
+    releaseSuccess()
+  }
 })

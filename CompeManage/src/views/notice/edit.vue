@@ -2,7 +2,7 @@
 import { reactive, ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Promotion, Document } from '@element-plus/icons-vue'
+import { ArrowLeft, Promotion } from '@element-plus/icons-vue'
 import { formatTime } from '@/utils/format'
 import FileUploadField from '@/components/FileUploadField.vue'
 import { fileAttachmentsToJSON, normalizeFileAttachments } from '@/utils/fileAttachments'
@@ -11,21 +11,24 @@ const route = useRoute()
 const router = useRouter()
 const formRef = ref(null)
 const isSubmitting = ref(false)
-const uploadRef = ref(null) // 上传组件引用
-const noticeID = ref(null)
+const uploadRef = ref(null)
+const noticeID = ref(Number(route.params.id) || null)
+const isEditMode = computed(() => Number(route.params.id) > 0)
+const noticeLoaded = ref(!isEditMode.value)
+const loadingNotice = ref(false)
+const isPublished = ref(false)
+const savedSnapshot = ref('')
+const creationNeedsVerification = ref(false)
+const submissionError = ref('')
+const localErrors = { handleErrorLocally: true }
 
-// 1. 判断模式
-const isEditMode = computed(() => {
-  const id = route.params.id
-  return id && id !== '0' && id !== 0
-})
+const submitLabel = computed(() => isPublished.value ? '保存修改' : savedSnapshot.value ? '重新发布' : '确认发布')
 
 // 2. 表单数据
 const form = reactive({
   title: '',
   content: '',
   fileList: [],
-  publish_time: '',
   compID: route.query.compID || '',
 })
 
@@ -41,127 +44,125 @@ const goBack = () => {
 
 const isSuccessCode = (code) => code === 0 || code === 200
 
-const getRespMessage = (resp, fallback) => resp?.message || resp?.msg || fallback
+const getNotice = (response) => response?.data?.notice || response?.data
 
-// 6. 提交
-// const handleSubmit = async () => {
-//   if (!formRef.value) return
-//   await formRef.value.validate((valid) => {
-//     if (valid) {
-//       isSubmitting.value = true
-//       setTimeout(() => {
-//         isSubmitting.value = false
-//         ElMessage.success(isEditMode.value ? '修改已保存' : '通知已发布')
-//         goBack()
-//       }, 800)
-//     }
-//   })
-// }
-
-const handleSubmit = async () => {
-  if (!formRef.value) return
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
-
-  isSubmitting.value = true
-  try {
-    await uploadRef.value?.uploadPending()
-    await finalSubmit()
-  } catch (error) {
-    if (!error?.messageShown) ElMessage.error(error?.message || '文件上传失败，请重试')
-    isSubmitting.value = false
-  }
+function submissionMessage(response, fallback) {
+  const data = response?.data
+  const message = data?.message || data?.msg || response?.message || response?.msg
+  return typeof message === 'string' && message.trim() ? message.trim() : fallback
 }
 
-// 7. 最终提交 (构造 FormData)
-const finalSubmit = async () => {
+function saveNeedsVerification(response) {
+  const status = response?.status === 200 ? response.data?.code : response?.status
+  return !status || status >= 500 || status === 408
+}
+
+const handleSubmit = async () => {
+  if (!formRef.value || !noticeLoaded.value || isSubmitting.value || creationNeedsVerification.value) return
+  isSubmitting.value = true
   try {
+    if (!await formRef.value.validate().catch(() => false)) return
+    submissionError.value = ''
     if (!form.compID) {
-      ElMessage.error('缺少赛事ID，请从“赛事通知列表”进入发布页')
-      isSubmitting.value = false
+      submissionError.value = '请从赛事通知列表进入此页，以便关联赛事。'
       return
     }
-
-    // 提取所有文件的 URL，拼成字符串
-    const attachmentStr = fileAttachmentsToJSON(form.fileList)
-
-    const params = new FormData()
-    params.append('title', form.title)
-    params.append('content', form.content)
-    params.append('publish_time', formatTime(new Date()))
-    params.append('compID', form.compID)
-    params.append('attachment', attachmentStr)
-
-    // 根据模式调用不同接口
-    let createRes
-    if (isEditMode.value) {
-      createRes = await api.updateNotice(noticeID.value, params)
-    } else {
-      createRes = await api.createNotice(params)
-    }
-
-    if (!isSuccessCode(createRes?.code)) {
-      ElMessage.error(getRespMessage(createRes, '创建通知失败'))
-      isSubmitting.value = false
-      return
-    }
-
-    const noticeIdToPublish =
-      createRes?.data?.notice?.ID ||
-      createRes?.data?.notice?.id ||
-      createRes?.data?.id ||
-      Number(noticeID.value)
-
-    if (!noticeIdToPublish) {
-      ElMessage.error('未获取到通知ID，无法发布')
-      isSubmitting.value = false
-      return
-    }
-
-    const publishRes = await api.publishNotice(noticeIdToPublish)
-
-    if (isSuccessCode(publishRes?.code)) {
-      ElMessage.success(isEditMode.value ? '修改已保存' : '通知发布成功')
-      router.back()
-    } else {
-      ElMessage.error(getRespMessage(publishRes, '发布失败'))
-    }
+    const files = await uploadRef.value?.uploadPending()
+    await saveAndPublish(files || form.fileList)
   } catch (error) {
-    console.error(error)
-    const backendMsg = error?.response?.data?.message || error?.response?.data?.msg
-    ElMessage.error(backendMsg || error?.message || '操作失败')
+    submissionError.value = '附件尚未全部上传成功。请根据文件旁的提示处理后再提交。'
   } finally {
     isSubmitting.value = false
   }
 }
 
-onMounted(() => {
-  noticeID.value = route.params.id
-  if (isEditMode.value) {
-    // 编辑模式：获取通知详情回显
-    loadNoticeDetail()
+async function saveAndPublish(files) {
+  const saveOnly = isPublished.value
+  const attachment = fileAttachmentsToJSON(files)
+  const snapshot = JSON.stringify([form.title, form.content, form.compID, attachment])
+
+  if (snapshot !== savedSnapshot.value) {
+    const params = new FormData()
+    params.append('title', form.title)
+    params.append('content', form.content)
+    params.append('publish_time', formatTime(new Date()))
+    params.append('compID', form.compID)
+    params.append('attachment', attachment)
+
+    try {
+      const response = noticeID.value
+        ? await api.updateNotice(noticeID.value, params, localErrors)
+        : await api.createNotice(params, localErrors)
+      if (!isSuccessCode(response?.code)) throw new Error('无法确认保存结果')
+
+      const notice = getNotice(response)
+      noticeID.value ||= Number(notice?.ID || notice?.id) || null
+      if (!noticeID.value) throw new Error('保存响应缺少通知编号')
+
+      savedSnapshot.value = snapshot
+      if (notice?.status != null) isPublished.value = Number(notice.status) === 1
+    } catch (error) {
+      const response = error?.response
+      if (saveNeedsVerification(response)) {
+        creationNeedsVerification.value = !noticeID.value
+        submissionError.value = '暂未确认通知是否保存成功。请先返回通知列表核对，再决定是否重试。'
+      } else {
+        submissionError.value = submissionMessage(response, '通知未能保存，请检查表单后重试。')
+      }
+      return
+    }
   }
+
+  if (saveOnly || isPublished.value) {
+    ElMessage.success('修改已保存')
+    goBack()
+    return
+  }
+
+  try {
+    const response = await api.publishNotice(noticeID.value, localErrors)
+    if (!isSuccessCode(response?.code)) throw new Error('无法确认发布结果')
+  } catch (error) {
+    const detail = await api.getNoticeDetail(noticeID.value, localErrors).catch(() => null)
+    const status = getNotice(detail)?.status
+    if (status == null || Number(status) !== 1) {
+      if (status == null && saveNeedsVerification(error?.response)) {
+        submissionError.value = '草稿已保存，暂未确认发布结果。请先到通知列表核对发布状态。'
+      } else {
+        const message = submissionMessage(error?.response, '请点击「重新发布」重试。')
+        submissionError.value = `草稿已保存，发布未完成。${message}`
+      }
+      return
+    }
+  }
+
+  isPublished.value = true
+  ElMessage.success('通知发布成功')
+  goBack()
+}
+
+onMounted(() => {
+  if (isEditMode.value) loadNoticeDetail()
 })
 
-// 加载通知详情用于编辑
 const loadNoticeDetail = async () => {
+  loadingNotice.value = true
+  submissionError.value = ''
   try {
-    const res = await api.getNoticeDetail(noticeID.value)
-    if (isSuccessCode(res?.code)) {
-      const notice = res.data?.notice || res.data
-      if (notice) {
-        form.title = notice.title || ''
-        form.content = notice.content || ''
-        form.compID = notice.compID || notice.competition_detail_id || ''
-        // 如果有附件，回显文件列表
-        if (notice.attachment) {
-          form.fileList = normalizeFileAttachments(notice.attachment)
-        }
-      }
-    }
+    const response = await api.getNoticeDetail(noticeID.value, localErrors)
+    const notice = getNotice(response)
+    if (!isSuccessCode(response?.code) || notice?.status == null) throw new Error('无法读取通知状态')
+
+    form.title = notice.title || ''
+    form.content = notice.content || ''
+    form.compID = notice.compID || notice.competition_detail_id || ''
+    form.fileList = normalizeFileAttachments(notice.attachment)
+    isPublished.value = Number(notice.status) === 1
+    noticeLoaded.value = true
   } catch (error) {
-    console.error('获取通知详情失败', error)
-    ElMessage.error('加载通知信息失败')
+    submissionError.value = submissionMessage(error?.response, '暂时无法加载该通知，请重试。')
+  } finally {
+    loadingNotice.value = false
   }
 }
 </script>
@@ -185,7 +186,7 @@ const loadNoticeDetail = async () => {
       </div>
 
       <div class="paper-body">
-        <el-form ref="formRef" :model="form" :rules="rules" class="paper-form">
+        <el-form ref="formRef" :model="form" :rules="rules" :disabled="isSubmitting || loadingNotice" class="paper-form">
           <div class="section-block">
             <div class="section-label">
               <span class="text">通知标题</span>
@@ -219,18 +220,26 @@ const loadNoticeDetail = async () => {
               ref="uploadRef"
               v-model="form.fileList"
               business-type="notice"
+              :disabled="isSubmitting || loadingNotice"
             />
           </div>
+
+          <el-alert v-if="submissionError" type="warning" :closable="false" show-icon>
+            {{ submissionError }}
+            <el-button v-if="!noticeLoaded" link type="primary" @click="loadNoticeDetail">重试加载</el-button>
+            <el-button v-if="creationNeedsVerification" link type="primary" @click="goBack">返回通知列表</el-button>
+          </el-alert>
 
           <div class="form-footer">
             <el-button @click="goBack" class="cancel-btn">取消</el-button>
             <el-button
               type="primary"
               :loading="isSubmitting"
+              :disabled="!noticeLoaded || creationNeedsVerification"
               @click="handleSubmit"
               class="submit-btn"
             >
-              <el-icon class="mr-1"><Promotion /></el-icon> 确认发布
+              <el-icon class="mr-1"><Promotion /></el-icon> {{ submitLabel }}
             </el-button>
           </div>
         </el-form>
