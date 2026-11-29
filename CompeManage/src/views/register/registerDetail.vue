@@ -20,11 +20,16 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { debounce } from '@/utils/debounce'
 import { isValidPhone, isValidEmail, phoneRule, emailRule } from '@/utils/validators'
 import FileUploadField from '@/components/FileUploadField.vue'
+import RequestIssue from '@/components/RequestIssue.vue'
 import { fileAttachmentsToJSON, normalizeFileAttachments } from '@/utils/fileAttachments'
+import { submissionFeedback } from '@/utils/requestFeedback'
 
 const router = useRouter()
 const route = useRoute()
 const formRef = ref(null)
+const submitting = ref(false)
+const submitIssue = ref(null)
+const registrationList = { name: 'AwardStudent', query: { tab: 'registration' } }
 let maxMembers = ref()
 let minMembers = ref()
 let need_advisor = ref(0)
@@ -501,43 +506,48 @@ async function fetchStudentList() {
 }
 
 async function submitVerify() {
-  if (!formRef.value) return
-  
-  if (!formData.leader.stuID) return ElMessage.error(participationType.value === 'team' ? '请先选择队长' : '请先加载本人信息')
+  if (!formRef.value || submitting.value || isReadOnly.value) return
+  submitIssue.value = null
+  const showIssue = text => { submitIssue.value = { text } }
+
+  if (!formData.leader.stuID) return showIssue(participationType.value === 'team' ? '请先选择队长' : '请先加载本人信息')
   if (participationType.value === 'team') {
     const count = formData.members.length + 1
     const minimum = Math.max(2, minMembers.value)
-    if (count < minimum || count > maxMembers.value) return ElMessage.error(`团队参赛人数须为${minimum}-${maxMembers.value}人（含队长）`)
-    if (currentStudent.value && ![formData.leader, ...formData.members].some(m => m.stuID === currentStudent.value.username)) return ElMessage.error('请将申报人本人添加到参赛成员中')
+    if (count < minimum || count > maxMembers.value) return showIssue(`团队参赛人数须为${minimum}-${maxMembers.value}人（含队长）`)
+    if (currentStudent.value && ![formData.leader, ...formData.members].some(m => m.stuID === currentStudent.value.username)) return showIssue('请将申报人本人添加到参赛成员中')
   }
   // 检查赛道是否必填
   if (hasTrackConfig.value && !formData.trackName) {
-    ElMessage.error('请选择赛道')
+    showIssue('请选择赛道')
     return
   }
 
   if (hasSubTrackForCurrentTrack.value && !formData.subTrackTitle) {
-    ElMessage.error('请选择赛题')
+    showIssue('请选择赛题')
     return
   }
   
   if (need_advisor.value === 2 && formData.advisorInfo.length === 0) {
-    ElMessage.error('该赛事要求必须选择指导老师')
+    showIssue('该赛事要求必须选择指导老师')
     return
   }
   
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return ElMessage.error('请完善表单信息')
-
+  submitting.value = true
   try {
+    const valid = await formRef.value.validate().catch(() => false)
+    if (!valid) return showIssue('请根据表单中的提示完善信息。')
+
     const files = await uploadRef.value?.uploadPending()
     await submitForm(fileAttachmentsToJSON(files || formData.fileList))
-  } catch (error) {
-    if (!error?.messageShown) ElMessage.error(error?.message || '附件上传失败，请重试')
+  } catch {
+    showIssue('附件尚未全部上传成功。请根据文件旁的提示处理后再提交。')
+  } finally {
+    submitting.value = false
   }
 }
 
-const previewAttachment = (file) => api.downloadFile(file.url, true, file.name)
+const previewAttachment = (file) => api.openAttachment(file.url, true, file.name)
 
 async function submitForm(attachmentURL) {
   const compID = Number(route.params.id)
@@ -554,22 +564,15 @@ async function submitForm(attachmentURL) {
       : null,
     track: formData.track, // 新增：提交赛道
   }
+  const resubmitting = pageStatus.value === 2
+  const submit = resubmitting ? api.resubmitReg : api.submitReg
   try {
-    let response
-    if (pageStatus.value === 2) {
-      // 驳回状态 -> 调用重新提交接口
-      response = await api.resubmitReg(submitData)
-    } else {
-      response = await api.submitReg(submitData)
-    }
-    if (response.code == 200) {
-      ElMessage.success(pageStatus.value === 2 ? '重新提交成功！' : '报名成功！')
-      router.back()
-    } else {
-      ElMessage.error(response.msg || '报名失败')
-    }
+    const response = await submit(submitData, { handleErrorLocally: true })
+    if (Number(response?.code) !== 200) throw new Error('无法确认报名结果')
+    ElMessage.success(resubmitting ? '重新提交成功！' : '报名成功！')
+    router.back()
   } catch (error) {
-    ElMessage.error(error.response?.data?.message || error.message || '报名失败')
+    submitIssue.value = submissionFeedback(error, '「我的报名」中的记录')
   }
 }
 
@@ -661,7 +664,7 @@ onMounted(async () => {
           size="large"
           class="main-form"
           :hide-required-asterisk="true"
-          :disabled="isReadOnly"
+          :disabled="isReadOnly || submitting"
         >
           <div class="form-section">
             <h3 class="section-title">参赛信息</h3>
@@ -984,14 +987,15 @@ onMounted(async () => {
               ref="uploadRef"
               v-model="formData.fileList"
               business-type="reg_attachment"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || submitting"
               @preview="previewAttachment"
             />
           </div>
 
+          <RequestIssue v-if="!isReadOnly" :issue="submitIssue" :status-to="registrationList" status-label="查看我的报名" />
           <div v-if="!isReadOnly" class="form-actions">
             <el-button size="large" @click="router.back()">取消</el-button>
-            <el-button type="primary" size="large" style="width: 120px" @click="submitVerify">
+            <el-button type="primary" size="large" style="width: 120px" :loading="submitting" @click="submitVerify">
               确认报名
             </el-button>
           </div>

@@ -22,12 +22,22 @@ async function setup(page, opts = {}) {
     },
     'expert'
   )
-  const state = { submitted: undefined, method: '' }
+  const state = { submitted: undefined, method: '', listRequests: 0 }
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const req = route.request(), url = new URL(req.url())
     const p = url.pathname
+    if (p === '/api/review/my/access') {
+      await route.fulfill({ json: { code: 200, data: { can_review: true } } })
+      return
+    }
     if (p === '/api/review/my/works') {
-      await route.fulfill({ json: { code: 200, message: 'success', data: { list: opts.individual ? WORKS.map((w) => ({ ...w, team_name: '' })) : WORKS, total: 2, task_status: 1 } } })
+      state.listRequests++
+      if (opts.listFailOnce && state.listRequests === 1) {
+        await route.fulfill({ status: 503, json: { code: 503, message: '作品服务不可用' } })
+        return
+      }
+      const list = opts.empty ? [] : opts.individual ? WORKS.map(w => ({ ...w, team_name: '' })) : WORKS
+      await route.fulfill({ json: { code: 200, message: 'success', data: { list, total: list.length, task_status: 1 } } })
       return
     }
     if (p === '/api/review/my/works/7') {
@@ -41,6 +51,10 @@ async function setup(page, opts = {}) {
     if (p === '/api/review/submit' && req.method() === 'POST') {
       if (opts.submitFail) {
         await route.fulfill({ json: { code: 500, message: '提交服务不可用' } })
+        return
+      }
+      if (opts.reviewClosed) {
+        await route.fulfill({ status: 400, json: { code: 400, error_type: 'review_closed', message: '评审已结束' } })
         return
       }
       state.submitted = req.postDataJSON()
@@ -90,7 +104,7 @@ test('打分校验：空分数与越界', async ({ page }) => {
   await expect(page.getByText('打分赛事')).toBeVisible()
 
   await page.getByRole('button', { name: /提交/ }).first().click()
-  await toast(page, '请输入分数')
+  await expect(page.locator('.request-issue')).toContainText('请输入分数')
 
   // el-input-number max=100 直接钳制输入（0-100 校验为防御分支，UI 不可达）
   await page.locator('.el-input-number').first().locator('input').fill('150')
@@ -125,8 +139,39 @@ test('修改打分走更新分支', async ({ page }) => {
   await toast(page, '评审修改成功')
 })
 
-test('详情加载失败与提交失败提示', async ({ page }) => {
+test('详情加载失败时可以重新加载', async ({ page }) => {
   await setup(page, { detailFail: true })
   await page.goto('/#/review/expert/score/7?task_id=51')
-  await toast(page, /服务不可用|加载作品详情失败/)
+  await expect(page.locator('.request-issue')).toContainText('暂时无法加载作品详情')
+  await expect(page.getByRole('button', { name: '重新加载' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '提交评审' })).toHaveCount(0)
 })
+
+test('作品列表加载失败和确认无作品分开显示', async ({ page }) => {
+  await setup(page, { listFailOnce: true, empty: true })
+  await page.goto('/#/review/expert/works/1?task_id=51')
+  await expect(page.locator('.request-issue')).toContainText('暂时无法加载作品列表')
+  await expect(page.getByText('暂无作品数据')).toHaveCount(0)
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(page.getByText('暂无作品数据')).toBeVisible()
+  await expect(page.locator('.request-issue')).toHaveCount(0)
+})
+
+for (const [options, message] of [[{ reviewClosed: true }, '评审已结束'], [{ submitFail: true }, '暂未确认提交结果']]) {
+  test(`评分提交失败保留分数与评语 ${message}`, async ({ page }) => {
+    await setup(page, options)
+    await page.goto('/#/review/expert/score/7?task_id=51')
+    const score = page.locator('.el-input-number input')
+    await score.fill('89')
+    const comment = page.getByPlaceholder('请输入评审意见（选填）')
+    await comment.fill('应保留的评语')
+    await page.getByRole('button', { name: '提交评审' }).click()
+    await expect(page.locator('.request-issue')).toContainText(message)
+    await expect(score).toHaveValue('89.0')
+    await expect(comment).toHaveValue('应保留的评语')
+    await expect(page.locator('.el-message--error')).toHaveCount(0)
+    if (options.submitFail) {
+      await expect(page.getByRole('link', { name: '查看作品列表' })).toHaveAttribute('href', /review\/expert\/works\/1\?task_id=51/)
+    }
+  })
+}

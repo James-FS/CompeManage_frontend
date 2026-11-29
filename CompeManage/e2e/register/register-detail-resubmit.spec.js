@@ -43,8 +43,7 @@ async function setup(page, opts = {}) {
         return
       }
       if (opts.submitBizFail) {
-        // code:0 可过拦截器但 submitForm 判 !=200 → 走 response.msg 分支
-        await route.fulfill({ json: { code: 0, msg: '提交被拒绝' } })
+        await route.fulfill({ status: 403, json: { code: 403, message: '非法请求：报名已截止', error_type: 'registration_closed' } })
         return
       }
       state.submitted = req.postDataJSON()
@@ -63,10 +62,6 @@ async function setup(page, opts = {}) {
   })
   await page.goto('/#/register/detail/7')
   return state
-}
-
-async function toast(page, text) {
-  await expect(page.locator('.el-message').filter({ hasText: text }).first()).toBeVisible()
 }
 
 test('驳回状态回显并重新提交成功', async ({ page }) => {
@@ -88,7 +83,9 @@ test('提交失败分支：业务拒绝', async ({ page }) => {
   await expect(page.getByText('材料不全').first()).toBeVisible() // 等 fetchStatus 回填落定
   await page.getByPlaceholder('请输入参赛项目名称').fill('拒绝项目')
   await page.getByRole('button', { name: /确认报名|重新提交/ }).click()
-  await toast(page, '提交被拒绝')
+  await expect(page.locator('.request-issue')).toContainText('报名已截止')
+  await expect(page.locator('.el-message--error')).toHaveCount(0)
+  await expect(page.getByPlaceholder('请输入参赛项目名称')).toHaveValue('拒绝项目')
 })
 
 test('提交失败分支：接口异常', async ({ page }) => {
@@ -96,7 +93,10 @@ test('提交失败分支：接口异常', async ({ page }) => {
   await expect(page.getByText('材料不全').first()).toBeVisible() // 等 fetchStatus 回填落定
   await page.getByPlaceholder('请输入参赛项目名称').fill('异常项目')
   await page.getByRole('button', { name: /确认报名|重新提交/ }).click()
-  await toast(page, /网络错误|Network Error|提交失败|报名失败/)
+  const issue = page.locator('.request-issue')
+  await expect(issue).toContainText('暂未确认提交结果')
+  await expect(issue.getByRole('link', { name: '查看我的报名' })).toHaveAttribute('href', /tab=registration/)
+  await expect(page.getByPlaceholder('请输入参赛项目名称')).toHaveValue('异常项目')
 })
 
 test('回显解析分支：advisor 坏 JSON 降级、成员兼容 stu_id', async ({ page }) => {

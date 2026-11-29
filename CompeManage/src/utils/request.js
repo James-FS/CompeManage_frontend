@@ -38,8 +38,12 @@ service.interceptors.response.use(
     
     // 根据后端返回的数据结构进行处理
     // 后端可能返回 { code, msg, data } 或 { code, message, data }
-    if (res.code !== undefined && res.code !== 200 && res.code !== 0) {
+    if (res?.code !== undefined && res.code !== 200 && res.code !== 0) {
       const errorMsg = res.message || res.msg || '请求失败'
+
+      if (response.config?.handleErrorLocally) {
+        return Promise.reject(Object.assign(new Error(errorMsg), { response }))
+      }
 
       // 登录接口返回 401 时，交给登录页提示账号/密码错误，不做过期跳转
       if (res.code === 401 && isLoginRequest) {
@@ -63,7 +67,7 @@ service.interceptors.response.use(
     return res
   },
   (error) => {
-    if (axios.isCancel(error)) return Promise.reject(error)
+    if (axios.isCancel(error) || error.config?.handleErrorLocally) return Promise.reject(error)
     console.error('响应错误:', error)
     const isLoginRequest = error.config?.url?.includes('/api/login')
     

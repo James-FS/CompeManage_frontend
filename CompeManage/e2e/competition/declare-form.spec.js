@@ -190,7 +190,7 @@ test('必填校验拦截空表单，附件上传失败中断保存', async ({ pa
     name: '计划书.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf'),
   })
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.locator('.el-message').filter({ hasText: /保存失败|上传失败|服务器内部错误/ }).first()).toBeVisible()
+  await expect(page.locator('.file-upload-field__error')).toContainText('上传失败')
   expect(state.uploads).toBe(1)
   expect(state.created).toBeUndefined()
 })

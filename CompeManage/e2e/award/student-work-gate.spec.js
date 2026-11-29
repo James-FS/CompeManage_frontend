@@ -21,7 +21,7 @@ async function setup(page, opts = {}) {
     localStorage.setItem('role', 'student')
     localStorage.setItem('userInfo', JSON.stringify({ id: 9, name: '学生甲', username: '00123' }))
   })
-  const state = { urls: [] }
+  const state = { urls: [], awardRequests: 0 }
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const req = route.request(), url = new URL(req.url())
     const p = url.pathname
@@ -35,6 +35,11 @@ async function setup(page, opts = {}) {
       return
     }
     if (p === '/api/award/student/my-awards') {
+      state.awardRequests++
+      if (opts.awardFailOnce && state.awardRequests === 1) {
+        await route.fulfill({ status: 503, json: { code: 503, message: '申报服务不可用' } })
+        return
+      }
       await route.fulfill({ json: { code: 200, message: 'success', data: { list: [], total: 0 } } })
       return
     }
@@ -77,13 +82,17 @@ test('三 Tab 请求参数正确', async ({ page }) => {
 
 test('列表失败提示', async ({ page }) => {
   await setup(page, { listFail: true })
-  // code!=200 与拦截器 toast 双源，任一出现即认为失败路径已覆盖
-  const seen = await page
-    .locator('.el-message')
-    .filter({ hasText: /获取列表失败|列表服务不可用/ })
-    .first()
-    .waitFor({ timeout: 10000 })
-    .then(() => true)
-    .catch(() => false)
-  expect(seen).toBeTruthy()
+  await expect(page.locator('.request-issue')).toContainText('暂时无法加载报名记录')
+  await expect(page.getByText('暂无参赛记录')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '重新加载' })).toBeVisible()
+})
+
+test('我的申报重试成功后才显示暂无记录', async ({ page }) => {
+  await setup(page, { awardFailOnce: true })
+  await page.getByRole('tab', { name: '我的申报' }).click()
+  await expect(page.locator('.request-issue')).toContainText('暂时无法加载奖项申报记录')
+  await expect(page.getByText('暂无奖项申报记录')).toHaveCount(0)
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(page.getByText('暂无奖项申报记录')).toBeVisible()
+  await expect(page.locator('.request-issue')).toHaveCount(0)
 })

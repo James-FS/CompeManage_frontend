@@ -4,10 +4,13 @@ import { useRouter, useRoute } from 'vue-router'
 import { Trophy, Timer, DocumentChecked, Calendar, Paperclip } from '@element-plus/icons-vue'
 import api from '@/api'
 import AwardChangeHistory from '@/components/AwardChangeHistory.vue'
-import { ElMessage } from 'element-plus'
+import RequestIssue from '@/components/RequestIssue.vue'
+import { listFeedback } from '@/utils/requestFeedback'
 
 const router = useRouter()
 const loading = ref(false)
+const listLoaded = ref(false)
+const loadIssue = ref(null)
 const route = useRoute()
 const activeTab = ref(['registration', 'declaration', 'award'].includes(route.query.tab) ? route.query.tab : 'registration')
 const awardTabs = [
@@ -26,6 +29,7 @@ const awardQuery = ref({
 watch(activeTab, (newTab) => {
   router.replace({ query: { ...route.query, tab: newTab } })
   total.value = 0
+  listLoaded.value = false
   myAwardList.value = []
   if (newTab === 'registration') {
     fetchMyRegList()
@@ -38,18 +42,17 @@ watch(activeTab, (newTab) => {
 async function fetchMyRegList() {
   const sequence = ++requestSequence
   loading.value = true
+  loadIssue.value = null
   try {
-    const response = await api.getMyReg({ registration_only: true })
+    const response = await api.getMyReg({ registration_only: true }, { handleErrorLocally: true })
     if (sequence !== requestSequence) return
-    if (response.code == 200) {
-      myRegList.value = response.data.list || []
-      total.value = response.data.total
-    } else {
-      ElMessage.error('获取列表失败:' + (response.message || response.msg || '未知错误'))
-    }
+    if (response?.code !== 200 || response.data?.list === undefined) throw new Error('无法读取报名列表')
+    myRegList.value = response.data.list || []
+    total.value = response.data.total || 0
+    listLoaded.value = true
   } catch (error) {
     if (sequence !== requestSequence) return
-    ElMessage.error(error?.response?.data?.msg || error?.response?.data?.message || '获取列表失败')
+    loadIssue.value = listFeedback(error, '报名记录', myRegList.value.length > 0)
   } finally {
     if (sequence === requestSequence) loading.value = false
   }
@@ -58,22 +61,22 @@ async function fetchMyRegList() {
 async function fetchMyAwardList() {
   const sequence = ++requestSequence
   loading.value = true
+  loadIssue.value = null
   try {
     const response = await api.getMyAwardList({
       page: awardQuery.value.page,
       size: awardQuery.value.size,
       ...(activeTab.value === 'declaration' ? { source: 'supplement' } : { status: 'approved' }),
-    })
+    }, { handleErrorLocally: true })
     if (sequence !== requestSequence) return
-    if (response.code == 200) {
-      myAwardList.value = response.data.list || []
-      total.value = response.data.total || 0
-    } else {
-      ElMessage.error('获取列表失败:' + (response.message || response.msg || '未知错误'))
-    }
+    if (response?.code !== 200 || response.data?.list === undefined) throw new Error('无法读取获奖列表')
+    myAwardList.value = response.data.list || []
+    total.value = response.data.total || 0
+    listLoaded.value = true
   } catch (error) {
     if (sequence !== requestSequence) return
-    ElMessage.error(error?.response?.data?.msg || error?.response?.data?.message || '获取列表失败')
+    const label = activeTab.value === 'declaration' ? '奖项申报记录' : '获奖记录'
+    loadIssue.value = listFeedback(error, label, myAwardList.value.length > 0)
   } finally {
     if (sequence === requestSequence) loading.value = false
   }
@@ -137,10 +140,7 @@ const goDeclare = () => {
   router.push('/award/student/declare')
 }
 
-async function downloadProof(award) {
-  try { await api.downloadFile(award.proof_url, false, '获奖证明') }
-  catch (error) { if (!error.messageShown) ElMessage.error(error.message || '下载证明失败') }
-}
+const downloadProof = (award) => api.openAttachment(award.proof_url, false, '获奖证明')
 
 const goResubmit = (award) => {
   const compName = getAwardCompName(award)
@@ -246,8 +246,9 @@ onMounted(() => {
 
     <el-tabs v-model="activeTab" class="custom-tabs">
       <el-tab-pane label="我的报名" name="registration">
-        <div v-loading="loading" class="list-wrapper">
-          <el-empty v-if="myRegList.length === 0" description="暂无参赛记录" />
+        <div v-if="activeTab === 'registration'" v-loading="loading" class="list-wrapper">
+          <RequestIssue :issue="loadIssue" retry @retry="fetchMyRegList" />
+          <el-empty v-if="listLoaded && !loading && !loadIssue && myRegList.length === 0" description="暂无参赛记录" />
           
           <div class="comp-list">
             <div v-for="item in myRegList" :key="item.id" class="comp-card">
@@ -312,7 +313,8 @@ onMounted(() => {
 
       <el-tab-pane v-for="tab in awardTabs" :key="tab.name" :label="tab.label" :name="tab.name">
         <div v-if="activeTab === tab.name" v-loading="loading" class="list-wrapper">
-          <el-empty v-if="myAwardList.length === 0" :description="tab.empty" />
+          <RequestIssue :issue="loadIssue" retry @retry="fetchMyAwardList" />
+          <el-empty v-if="listLoaded && !loading && !loadIssue && myAwardList.length === 0" :description="tab.empty" />
 
           <div class="award-list" v-if="myAwardList.length > 0">
             <div class="award-overview">

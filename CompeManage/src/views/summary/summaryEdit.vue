@@ -256,7 +256,7 @@ onMounted(() => {
                       ref="fileUploadRef"
                       v-model="form.attachments"
                       business-type="summary_attachment"
-                      @preview="api.downloadFile($event.url, true, $event.name)"
+                      @preview="api.openAttachment($event.url, true, $event.name)"
                     />
                 </div>
             </el-form-item>
