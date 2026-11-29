@@ -9,7 +9,7 @@ import api from '@/api'
 import { phoneRule, emailRule } from '@/utils/validators'
 import { debounce } from '@/utils/debounce'
 import FileUploadField from '@/components/FileUploadField.vue'
-import { normalizeFileAttachments } from '@/utils/fileAttachments'
+import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 import { studentSubmissionError } from './studentSubmissionError'
 
 const router = useRouter()
@@ -20,8 +20,9 @@ const submissionComplete = ref(false)
 const submitIssue = ref(null)
 const copyFeedback = ref('')
 const resubmitVersion = ref(null)
+const withdrawnAwardId = ref(null)
 const certFiles = ref([])
-const certificateUploading = computed(() => certFiles.value.some(file => file.status === 'uploading'))
+const certificateUploading = computed(() => certFiles.value.some(file => file.status === 'uploading' || file.status === 'ready'))
 
 // 搜索相关
 const searchLoading = ref(false)
@@ -63,7 +64,7 @@ const form = reactive({
   awardLevel: '',
   awardLevelOther: '',
   teamName: '',
-  get certImage() { return certFiles.value[0]?.url || '' },
+  get certImage() { return certFiles.value.find(file => file.url)?.url || '' },
   awardDate: '',
   
   // ✅ 添加队长和成员信息
@@ -83,7 +84,7 @@ const rules = {
   teamName: [{ required: true, whitespace: true, message: '请填写参赛项目名称', trigger: 'blur' }],
   awardCategory: [{ required: true, message: '请选择获奖类别', trigger: 'change' }],
   awardLevel: [{ required: true, message: '请选择获奖等级', trigger: 'change' }],
-  certImage: [{ required: true, message: '请上传获奖证书证明', trigger: 'change' }],
+  certImage: [{ required: true, message: '请至少上传一份证明材料', trigger: 'change' }],
   awardDate: [{ required: true, message: '请选择获奖日期', trigger: 'change' }],
   'leader.phone': [phoneRule],
   'leader.email': [emailRule],
@@ -102,7 +103,11 @@ const fetchCompList = async () => {
   } finally { searchLoading.value = false }
 }
 const searchCompetitions = () => { compPage.value = 1; fetchCompList() }
-const openCompSelect = () => { compDialogVisible.value = true; fetchCompList() }
+const openCompSelect = () => {
+  if (withdrawnAwardId.value) return
+  compDialogVisible.value = true
+  fetchCompList()
+}
 const selectCompetition = (row) => {
   form.compID = row.id
   form.compName = `[${row.year}] ${row.comp_name}`
@@ -272,7 +277,6 @@ function removeMember(index) {
 const handleCertificateUploaded = () => {
   formRef.value?.clearValidate('certImage')
   if (submitIssue.value?.field === 'certImage') submitIssue.value = null
-  ElMessage.success('证书上传成功')
 }
 
 const downloadCertificate = (file) => api.openAttachment(file.url, false, file.name || '获奖证明')
@@ -298,6 +302,9 @@ const handleSubmit = async () => {
   if (certificateUploading.value) return showSubmissionIssue('请等待证明文件上传完成')
   await formRef.value.validate(async (valid) => {
     if (valid && !isSubmitting.value && !submissionComplete.value) {
+      const proofURLs = certFiles.value.map(file => file.url)
+      if (proofURLs.some(url => !url)) return showSubmissionIssue('有证明材料未上传成功，请重试上传或移除后再提交。')
+      if (new Set(proofURLs).size !== proofURLs.length) return showSubmissionIssue('证明材料重复，请移除重复文件后提交。')
       if (form.participationType === 'team' && form.members.length === 0) return showSubmissionIssue('团队赛请至少添加一名团队成员')
       if (!form.advisors.length || form.advisors.some(a => !a.name.trim())) return showSubmissionIssue('请选择指导老师')
       const participantLabel = form.participationType === 'individual' ? '本人' : '队长'
@@ -335,6 +342,7 @@ const handleSubmit = async () => {
         //  构造符合后端期望的数据结构
         const payload = {
           comp_id: form.compID,
+          award_id: withdrawnAwardId.value || undefined,
           participation_type: form.participationType,
           award_category: form.awardCategory,
           award_level: form.awardCategory + (form.awardLevel === '其他' ? (form.awardLevelOther.trim() || '其他') : form.awardLevel),
@@ -343,7 +351,8 @@ const handleSubmit = async () => {
           remark: form.remark.trim(),
           award_date: form.awardDate,
           team_name: form.teamName.trim(),
-          proof_url: form.certImage,
+          proof_url: proofURLs[0],
+          proof_urls: proofURLs,
           update_time: resubmitVersion.value || undefined,
           members: [
             {
@@ -417,6 +426,7 @@ onMounted(async () => {
     try {
       const data = JSON.parse(saved)
       if (data.comp_id === form.compID) {
+        withdrawnAwardId.value = data.award_id || null
         resubmitVersion.value = data.update_time || null
         form.participationType = data.participation_type || ((data.members || []).length > 1 ? 'team' : 'individual')
         form.awardCategory = data.award_category || (data.award_level || '').match(/国家级|省部级|省级|校级|国际级/)?.[0] || ''
@@ -428,7 +438,7 @@ onMounted(async () => {
         const advisors = typeof data.advisor_info === 'string' ? JSON.parse(data.advisor_info || '[]') : data.advisor_info
         form.advisors = Array.isArray(advisors) ? advisors : []
         form.teamName = data.team_name || ''
-        certFiles.value = normalizeFileAttachments(data.proof_url || '')
+        certFiles.value = normalizeAwardProofAttachments(data.proof_urls, data.proof_url)
 
         const members = data.members || []
         const leader = members.find(m => m.is_leader)
@@ -498,8 +508,8 @@ onMounted(async () => {
             <div class="section-title">01 赛事锁定</div>
             
             <el-form-item label="搜索并选择赛事 (包含年份)" prop="compID" :error="submitIssue?.field === 'compID' ? submitIssue.message : ''">
-              <el-input v-model="form.compName" readonly placeholder="请选择对应年份的赛事" @click="openCompSelect">
-                <template #append><el-button @click="openCompSelect">选择赛事</el-button></template>
+              <el-input v-model="form.compName" readonly :disabled="!!withdrawnAwardId" placeholder="请选择对应年份的赛事" @click="openCompSelect">
+                <template #append><el-button :disabled="!!withdrawnAwardId" @click="openCompSelect">选择赛事</el-button></template>
               </el-input>
               <div class="help-text">
                 <el-icon><InfoFilled /></el-icon> 
@@ -719,7 +729,7 @@ onMounted(async () => {
                 business-type="award_cert"
                 :auto-upload="true"
                 variant="button"
-                :button-text="form.certImage ? '更换证明材料' : '上传证明材料'"
+                :button-text="certFiles.length ? '添加证明材料' : '上传证明材料'"
                 :disabled="isSubmitting || certificateUploading"
                 @success="handleCertificateUploaded"
                 @preview="downloadCertificate"

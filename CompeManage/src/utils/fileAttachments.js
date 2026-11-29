@@ -63,3 +63,7 @@ export const fileAttachmentsToJSON = (items = []) => {
 }
 
 export const fileNameFromUrl = displayNameFromUrl
+
+export const normalizeAwardProofAttachments = (urls, legacyURL) => normalizeFileAttachments(
+  Array.isArray(urls) && urls.length ? urls : legacyURL ? [legacyURL] : [],
+)

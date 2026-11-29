@@ -1,16 +1,20 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Trophy, Timer, DocumentChecked, Calendar, Paperclip } from '@element-plus/icons-vue'
 import api from '@/api'
 import AwardChangeHistory from '@/components/AwardChangeHistory.vue'
 import RequestIssue from '@/components/RequestIssue.vue'
-import { listFeedback } from '@/utils/requestFeedback'
+import { listFeedback, readRequestFailure } from '@/utils/requestFeedback'
+import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 
 const router = useRouter()
 const loading = ref(false)
 const listLoaded = ref(false)
 const loadIssue = ref(null)
+const withdrawIssue = ref(null)
+const withdrawingAwardId = ref(null)
 const route = useRoute()
 const activeTab = ref(['registration', 'declaration', 'award'].includes(route.query.tab) ? route.query.tab : 'registration')
 const awardTabs = [
@@ -31,6 +35,7 @@ watch(activeTab, (newTab) => {
   total.value = 0
   listLoaded.value = false
   myAwardList.value = []
+  withdrawIssue.value = null
   if (newTab === 'registration') {
     fetchMyRegList()
   } else if (newTab === 'award' || newTab === 'declaration') {
@@ -86,6 +91,7 @@ const awardStatusMap = {
   draft: { type: 'warning', text: '待审核' },
   approved: { type: 'success', text: '已通过' },
   rejected: { type: 'danger', text: '已驳回' },
+  withdrawn: { type: 'info', text: '已撤回' },
 }
 
 const awardSourceMap = {
@@ -98,7 +104,7 @@ const awardStats = computed(() => {
   myAwardList.value.forEach((item) => {
     if (item.status === 'approved') stats.approved += 1
     else if (item.status === 'rejected') stats.rejected += 1
-    else stats.draft += 1
+    else if (item.status === 'draft') stats.draft += 1
   })
   return stats
 })
@@ -140,12 +146,44 @@ const goDeclare = () => {
   router.push('/award/student/declare')
 }
 
-const downloadProof = (award) => api.openAttachment(award.proof_url, false, '获奖证明')
+const downloadProof = (url, name = '获奖证明') => api.openAttachment(url, false, name)
+
+async function withdrawAward(award) {
+  if (withdrawingAwardId.value !== null) return
+  withdrawingAwardId.value = award.id
+  withdrawIssue.value = null
+  try {
+    const confirmed = await ElMessageBox.confirm('撤回后，本次申报将停止审核。你可以修改资料后重新提交。', '撤回申报', {
+      confirmButtonText: '确认撤回',
+      cancelButtonText: '取消',
+      type: 'warning',
+    }).then(() => true, () => false)
+    if (!confirmed) return
+
+    const response = await api.withdrawStudentAward(award.id, award.update_time)
+    if (response?.code !== 200) throw new Error('无法确认撤回结果')
+    ElMessage.success('申报已撤回')
+    if (activeTab.value === 'declaration') await fetchMyAwardList()
+  } catch (error) {
+    if (activeTab.value !== 'declaration') return
+    const { status, detail, requestID } = readRequestFailure(error)
+    const uncertain = !status || status === 408 || status >= 500
+    withdrawIssue.value = {
+      requestID,
+      login: status === 401,
+      text: uncertain ? '暂未确认撤回结果，请查看申报的最新状态。' : detail || '撤回未成功，请刷新申报列表后重试。',
+    }
+    if (uncertain || status === 404 || status === 409) await fetchMyAwardList()
+  } finally {
+    withdrawingAwardId.value = null
+  }
+}
 
 const goResubmit = (award) => {
   const compName = getAwardCompName(award)
   sessionStorage.setItem('resubmitAward', JSON.stringify({
     comp_id: award.comp_id,
+    award_id: award.status === 'withdrawn' ? award.id : undefined,
     comp_name: compName,
     participation_type: award.participation_type,
     award_category: award.award_category,
@@ -156,6 +194,7 @@ const goResubmit = (award) => {
     award_name: award.award_name,
     team_name: getAwardTeamName(award),
     proof_url: award.proof_url || '',
+    proof_urls: award.proof_urls,
     update_time: award.update_time,
     members: award.register?.members || [],
     leader: award.register?.leader || null,
@@ -314,6 +353,7 @@ onMounted(() => {
       <el-tab-pane v-for="tab in awardTabs" :key="tab.name" :label="tab.label" :name="tab.name">
         <div v-if="activeTab === tab.name" v-loading="loading" class="list-wrapper">
           <RequestIssue :issue="loadIssue" retry @retry="fetchMyAwardList" />
+          <RequestIssue v-if="tab.name === 'declaration'" :issue="withdrawIssue" />
           <el-empty v-if="listLoaded && !loading && !loadIssue && myAwardList.length === 0" :description="tab.empty" />
 
           <div class="award-list" v-if="myAwardList.length > 0">
@@ -358,29 +398,46 @@ onMounted(() => {
                 <div class="award-level">{{ award.award_name || '未填写奖项名称' }}</div>
               </div>
 
-              <div class="award-meta">
-                <AwardChangeHistory :award-id="award.id" />
-                <span class="meta-item">
-                  <el-icon><Calendar /></el-icon>
-                  {{ tab.name === 'declaration' ? '申报时间' : '获奖时间' }}：{{ formatDateTime(tab.name === 'declaration' ? award.create_time : award.award_time) }}
-                </span>
-                <span class="meta-item" v-if="award.audit_time">
-                  <el-icon><Calendar /></el-icon>
-                  审核时间：{{ formatDateTime(award.audit_time) }}
-                </span>
-                <a
-                  v-if="award.proof_url"
-                  class="proof-link"
-                  :href="award.proof_url"
-                  @click.prevent="downloadProof(award)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <el-icon><Paperclip /></el-icon>
-                  查看证明材料
-                </a>
-              </div>
+              <div class="award-footer">
+                <div class="award-meta">
+                  <AwardChangeHistory :award-id="award.id" />
+                  <span class="meta-item">
+                    <el-icon><Calendar /></el-icon>
+                    {{ tab.name === 'declaration' ? '申报时间' : '获奖时间' }}：{{ formatDateTime(tab.name === 'declaration' ? award.create_time : award.award_time) }}
+                  </span>
+                  <span class="meta-item" v-if="award.audit_time">
+                    <el-icon><Calendar /></el-icon>
+                    审核时间：{{ formatDateTime(award.audit_time) }}
+                  </span>
+                  <el-popover v-if="award.proof_urls?.length > 1" trigger="click" placement="bottom-start" :width="250">
+                    <template #reference>
+                      <el-button link type="primary" :icon="Paperclip">查看证明材料（{{ award.proof_urls.length }}）</el-button>
+                    </template>
+                    <ul class="proof-attachments">
+                      <li v-for="file in normalizeAwardProofAttachments(award.proof_urls, award.proof_url)" :key="file.url">
+                        <a :href="file.url" @click.prevent="downloadProof(file.url, file.name)">{{ file.name }}</a>
+                      </li>
+                    </ul>
+                  </el-popover>
+                  <a
+                    v-else-if="award.proof_url"
+                    class="proof-link"
+                    :href="award.proof_url"
+                    @click.prevent="downloadProof(award.proof_url)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <el-icon><Paperclip /></el-icon>
+                    查看证明材料
+                  </a>
+                </div>
 
+                <div v-if="tab.name === 'declaration' && award.can_manage_submission && ['draft', 'withdrawn'].includes(award.status)" class="award-actions">
+                  <el-button v-if="award.status === 'draft'" type="danger" plain size="small" :loading="withdrawingAwardId === award.id"
+                    :disabled="withdrawingAwardId !== null" @click="withdrawAward(award)">撤回申报</el-button>
+                  <el-button v-else type="primary" size="small" @click="goResubmit(award)">修改后重新提交</el-button>
+                </div>
+              </div>
               <div class="reject-box" v-if="tab.name === 'declaration' && award.status === 'rejected'">
                 <span v-if="award.reject_reason">驳回原因：{{ award.reject_reason }}</span>
                 <span v-else>审核未通过</span>
@@ -650,11 +707,19 @@ onMounted(() => {
     }
   }
 
-  .award-meta {
+  .award-footer {
     margin-top: 14px;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 8px 20px;
+    flex-wrap: wrap;
+  }
+
+  .award-meta {
+    display: flex;
+    align-items: center;
+    gap: 4px 16px;
+    min-width: 0;
     flex-wrap: wrap;
     color: #909399;
     font-size: 13px;
@@ -676,6 +741,12 @@ onMounted(() => {
     }
   }
 
+  .award-actions {
+    margin-inline-start: auto;
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
   .reject-box {
     margin-top: 12px;
     padding: 8px 12px;
@@ -694,6 +765,17 @@ onMounted(() => {
       flex-shrink: 0;
     }
   }
+}
+
+.proof-attachments {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+
+  a { color: var(--el-color-primary); }
 }
 
 .award-pagination {
@@ -755,6 +837,16 @@ onMounted(() => {
       .tag-group {
         width: 100%;
       }
+    }
+
+    .award-actions .el-button {
+      max-width: 100%;
+      height: auto;
+      min-height: 24px;
+      padding-inline: 6px;
+      line-height: 1.25;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
   }
 

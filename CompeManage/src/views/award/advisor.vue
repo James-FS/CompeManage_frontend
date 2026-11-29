@@ -3,19 +3,19 @@ import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api'
 import FileUploadField from '@/components/FileUploadField.vue'
-import { normalizeFileAttachments } from '@/utils/fileAttachments'
+import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 
 const loading = ref(false), saving = ref(false)
 const list = ref([]), total = ref(0), visible = ref(false), detail = ref(null)
 const formRef = ref()
 const proofFiles = ref([])
-const uploading = computed(() => proofFiles.value.some(file => file.status === 'uploading'))
+const uploading = computed(() => proofFiles.value.some(file => file.status === 'uploading' || file.status === 'ready'))
 const query = reactive({ keyword: '', status: '', page: 1, size: 10 })
 const form = reactive({
   project_name: '', award_category: '', award_name: '', award_date: '', remark: '', update_time: '',
-  get proof_url() { return proofFiles.value[0]?.url || '' },
+  get proof_url() { return proofFiles.value.find(file => file.url)?.url || '' },
 })
-const statuses = { draft: { text: '待审核', type: 'warning' }, rejected: { text: '已退回', type: 'danger' }, approved: { text: '已通过', type: 'success' } }
+const statuses = { draft: { text: '待审核', type: 'warning' }, rejected: { text: '已退回', type: 'danger' }, approved: { text: '已通过', type: 'success' }, withdrawn: { text: '已撤回', type: 'info' } }
 const rules = Object.fromEntries(['project_name', 'award_category', 'award_name', 'award_date', 'proof_url'].map(key => [key, [{ required: true, message: '请填写此项', trigger: 'change' }]]))
 const date = value => value ? value.slice(0, 10) : '—'
 const showError = error => { if (!error.messageShown) ElMessage.error(error.message || '操作失败，请稍后重试') }
@@ -41,7 +41,7 @@ async function openDetail(row) {
     detail.value = res.data
     const a = res.data.award
     Object.assign(form, { project_name: a.project_name, award_category: a.award_category, award_name: a.award_name, award_date: a.award_time?.slice(0, 10) || '', remark: a.remark || '', update_time: a.update_time })
-    proofFiles.value = normalizeFileAttachments(a.proof_url || '')
+    proofFiles.value = normalizeAwardProofAttachments(a.proof_urls, a.proof_url)
     visible.value = true
     formRef.value?.clearValidate()
   } catch (error) { showError(error) }
@@ -51,9 +51,13 @@ function handleProofUploaded() {
 }
 async function save() {
   if (!await formRef.value.validate().catch(() => false)) return
+  if (saving.value) return
+  const proofUrls = proofFiles.value.map(file => file.url)
+  if (proofUrls.some(url => !url)) return ElMessage.warning('有证明材料未上传成功，请重试上传或移除后再提交。')
+  if (new Set(proofUrls).size !== proofUrls.length) return ElMessage.warning('证明材料重复，请移除重复文件后提交。')
   saving.value = true
   try {
-    await api.updateAdvisorAward(detail.value.award.id, { ...form })
+    await api.updateAdvisorAward(detail.value.award.id, { ...form, proof_urls: proofUrls })
     ElMessage.success('修改成功，等待管理员审核')
     visible.value = false
     await fetchList()
@@ -68,7 +72,11 @@ function changesText(change) {
   const labels = { project_name: '项目名称', award_category: '获奖类别', award_name: '获奖等级', award_time: '获奖日期', proof_url: '获奖证明', remark: '备注', status: '审核状态' }
   try {
     const before = JSON.parse(change.before), after = JSON.parse(change.after)
-    return Object.keys(labels).filter(key => before[key] !== after[key]).map(key => `${labels[key]}：${key === 'status' ? (statuses[before[key]]?.text || before[key]) : (before[key] || '空')} → ${key === 'status' ? (statuses[after[key]]?.text || after[key]) : (after[key] || '空')}`).join('；') || '保存填报'
+    const display = (key, value) => {
+      if (key === 'status') return statuses[value]?.text || value
+      return Array.isArray(value) ? value.join('、') : value || '空'
+    }
+    return Object.keys(labels).filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key])).map(key => `${labels[key]}：${display(key, before[key])} → ${display(key, after[key])}`).join('；') || '保存填报'
   } catch { return '修改填报' }
 }
 onMounted(fetchList)
@@ -115,23 +123,28 @@ onMounted(fetchList)
           <el-form-item label="获奖类别" prop="award_category"><el-select v-model="form.award_category"><el-option v-for="item in ['校级', '省部级', '省级', '国家级', '国际级']" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="获奖等级" prop="award_name"><el-select v-model="form.award_name"><el-option v-for="item in ['一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军']" :key="item" :label="item" :value="item" /></el-select></el-form-item>
           <el-form-item label="获奖日期" prop="award_date"><el-date-picker v-model="form.award_date" type="date" value-format="YYYY-MM-DD" /></el-form-item>
-          <el-form-item label="证明材料" prop="proof_url">
+          <el-form-item v-if="detail.can_edit || proofFiles.length <= 1" label="证明材料" prop="proof_url">
             <FileUploadField
               v-if="detail.can_edit"
               v-model="proofFiles"
               business-type="award_cert"
               :auto-upload="true"
               variant="button"
-              :button-text="form.proof_url ? '更换证明' : '上传证明'"
+              :button-text="proofFiles.length ? '添加证明材料' : '上传证明'"
               :disabled="saving || uploading"
               @success="handleProofUploaded"
               @preview="downloadProof"
             />
-            <span v-else>{{ form.proof_url ? '已上传' : '暂无证明' }}</span>
+            <span v-else-if="proofFiles.length <= 1">{{ form.proof_url ? '已上传' : '暂无证明' }}</span>
           </el-form-item>
           <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" maxlength="2000" show-word-limit /></el-form-item>
         </el-form>
-        <el-button v-if="form.proof_url" link type="primary" @click="downloadProof()">下载当前获奖证明</el-button>
+        <el-button v-if="proofFiles.length === 1 && form.proof_url" link type="primary" @click="downloadProof()">下载当前获奖证明</el-button>
+        <ul v-else-if="!detail.can_edit && proofFiles.length" class="proof-attachments" aria-label="证明材料">
+          <li v-for="file in proofFiles" :key="file.url">
+            <el-button link type="primary" @click="downloadProof(file)">{{ file.name }}</el-button>
+          </li>
+        </ul>
         <h3>修改记录</h3>
         <el-empty v-if="!detail.changes?.length" description="暂无教师修改记录" :image-size="45" />
         <el-timeline v-else><el-timeline-item v-for="change in detail.changes" :key="change.id" :timestamp="change.create_time"><strong>{{ change.operator_name }}</strong><p class="change-text">{{ changesText(change) }}</p></el-timeline-item></el-timeline>
@@ -149,5 +162,7 @@ onMounted(fetchList)
 .el-pagination { margin-top: 20px; justify-content: flex-end; }
 .section { margin-top: 16px; }
 .change-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.proof-attachments { list-style: none; padding: 0; }
+.proof-attachments .el-button { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .advisor-page { padding: 12px; } }
 </style>

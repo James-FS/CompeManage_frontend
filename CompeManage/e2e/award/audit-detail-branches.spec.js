@@ -109,7 +109,7 @@ test('审核失败提示', async ({ page }) => {
 
 test('证书空态展示（无证书 warning 为防御分支）', async ({ page }) => {
   await setup(page, { noCert: true })
-  await expect(page.getByText('暂无证书图片')).toBeVisible()
+  await expect(page.getByText('暂无证明材料')).toBeVisible()
 })
 
 test('证书预览：预览分支页面正常', async ({ page }) => {
