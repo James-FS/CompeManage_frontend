@@ -491,7 +491,7 @@ test.describe('报名审核 E2E 测试', () => {
     await page.locator('button:has-text("批量通过")').click()
 
     // 确认弹窗
-    const batchConfirm = page.locator('.el-message-box').filter({ hasText: '确定要批量通过' })
+    const batchConfirm = page.locator('.el-message-box').filter({ hasText: '确定通过选中的' })
     await expect(batchConfirm).toBeVisible({ timeout: 5000 })
     await batchConfirm.locator('button:has-text("确定")').click()
 
@@ -500,18 +500,17 @@ test.describe('报名审核 E2E 测试', () => {
     const auditData = await auditResp.json()
     console.log(`批量通过响应: code=${auditData.code}`)
 
-    // 验证成功消息
-    await expect(page.locator('.el-message--success').last()).toBeVisible({ timeout: 5000 })
-
-    // 等待列表刷新
-    await page.waitForTimeout(1000)
+    const result = page.getByRole('dialog', { name: '批量审核结果' })
+    await expect(result).toContainText('失败 0 条 · 待确认 0 条')
+    await expect(result.getByRole('row').filter({ hasText: batchCompName1 })).toContainText('已通过')
+    await expect(result.getByRole('row').filter({ hasText: batchCompName2 })).toContainText('已通过')
+    await result.getByRole('button', { name: '关闭', exact: true }).click()
 
     // 验证两条记录状态都变为"已通过"
-    await page.waitForTimeout(1000)
     const updatedRow1 = page.locator('.el-table__body tr').filter({ hasText: batchCompName1 }).first()
     const updatedRow2 = page.locator('.el-table__body tr').filter({ hasText: batchCompName2 }).first()
-    await expect(updatedRow1.locator('.status-1')).toBeVisible({ timeout: 5000 })
-    await expect(updatedRow2.locator('.status-1')).toBeVisible({ timeout: 5000 })
+    await expect(updatedRow1.locator('.status-dot-wrapper')).toHaveText('已通过')
+    await expect(updatedRow2.locator('.status-dot-wrapper')).toHaveText('已通过')
 
     console.log('批量通过测试完成')
   })

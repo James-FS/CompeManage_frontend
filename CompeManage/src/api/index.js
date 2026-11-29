@@ -1,4 +1,5 @@
 import { get, post, put, del } from '@/utils/request'
+import { downloadFile, openAttachment } from '@/utils/fileDownload'
 
 export const api = {
   // 健康检查
@@ -64,14 +65,14 @@ export const api = {
   saveRegConfig: (data) => post('/api/reg/config', data),
   getRegConfig: (compID) => get(`/api/reg/config/get?comp_id=${compID}`),
   getRegStatus: (comp_id) => get(`/api/reg/status?comp_id=${comp_id}`),
-  submitReg: (data) => post('/api/reg/submit', data),
-  resubmitReg: (data) => put('/api/reg/resubmit', data),
+  submitReg: (data, config) => post('/api/reg/submit', data, config),
+  resubmitReg: (data, config) => put('/api/reg/resubmit', data, config),
   reSubmitReg: (data) => put('/api/reg/resubmit', data),
-  getRegList: (params) => get('/api/reg/list', params),
+  getRegList: (params, config) => get('/api/reg/list', params, config),
   getWorkAuditCompList: (params) => get('/api/reg/work/audit/comp/list', params),
   getWorkAuditStudentList: (params) => get('/api/reg/work/audit/student/list', params),
   getRegDetail: (id) => get(`/api/reg/detail?id=${id}`),
-  auditReg: (data) => put('/api/reg/audit', data),
+  auditReg: (data, config) => put('/api/reg/audit', data, config),
   getStudentList: (params) => get('/api/reg/user/list', params),
 
   // ==================== 赛事申报相关 ====================
@@ -92,15 +93,15 @@ export const api = {
   getAllDeclares: (params) => get('/api/declare/all', params),
 
   //==================== 报名相关 ====================
-  getMyReg: (id) => get(`/api/reg/my-reg`, id),
-  submitWork: (data) => put('/api/reg/work-submit', data),
+  getMyReg: (params, config) => get('/api/reg/my-reg', params, config),
+  submitWork: (data, config) => put('/api/reg/work-submit', data, config),
  
   // ==================== 通知相关 ====================
   getNoticeList: (params) => get('/api/notice/list', params),
-  getNoticeDetail: (id) => get(`/api/notice/${id}`),
-  createNotice: (data) => post('/api/notice/comp/create', data, { headers: { 'Content-Type': 'multipart/form-data' } }),
-  updateNotice: (id, data) => put(`/api/notice/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' } }),
-  publishNotice: (id) => put(`/api/notice/${id}/publish`),
+  getNoticeDetail: (id, config) => get(`/api/notice/${id}`, {}, config),
+  createNotice: (data, config = {}) => post('/api/notice/comp/create', data, { headers: { 'Content-Type': 'multipart/form-data' }, ...config }),
+  updateNotice: (id, data, config = {}) => put(`/api/notice/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' }, ...config }),
+  publishNotice: (id, config) => put(`/api/notice/${id}/publish`, undefined, config),
   revokeNotice: (id) => put(`/api/notice/${id}/revoke`),
   deleteNotice: (id) => del(`/api/notice/${id}`),
   // ==================== 获奖相关 ====================
@@ -121,7 +122,7 @@ export const api = {
   exportAwardStudents: (year) => get(`/api/award/export/students${year ? `?year=${year}` : ''}`, {}, { responseType: 'blob' }),
   // 一键三合一上报 Excel（附件1+附件2+汇总表）
   exportAwardReport: (year) => get(`/api/award/export/report${year ? `?year=${year}` : ''}`, {}, { responseType: 'blob' }),
-  getMyAwardList:(params) => get('/api/award/student/my-awards', params),
+  getMyAwardList: (params, config) => get('/api/award/student/my-awards', params, config),
   getAwardAuditList: (params) => get('/api/award/audit/list', params),
   getAwardAuditDetail: (id) => get(`/api/award/audit/detail/${id}`),
   passAwardAudit: (id, updateTime) => put(`/api/award/audit/${id}/pass`, { update_time: updateTime }),
@@ -129,7 +130,7 @@ export const api = {
   batchPassAwardAudit: (ids, versions) => put('/api/award/audit/batch/pass', { ids, versions }),
   batchRejectAwardAudit: (ids, reason, versions) => put('/api/award/audit/batch/reject', { ids, reason, versions }),
   searchCompList: (params) => get('/api/award/comp/list', params),
-  submitAward: (data) => post('/api/award/student/supplement', data),
+  submitAward: (data) => post('/api/award/student/supplement', data, { handleErrorLocally: true }),
 
   // ==================== 赛事总结相关 ====================
   getSummaryList: (params) => get('/api/summary/list', params),
@@ -182,61 +183,13 @@ export const api = {
   confirmReviewResult: (data) => post('/api/review/result/confirm', data),
   // 专家
   getMyReviewTasks: (params) => get('/api/review/my/tasks', params),
-  getMyReviewWorks: (params) => get('/api/review/my/works', params),
-  getReviewWorkDetail: (regId, params) => get(`/api/review/my/works/${regId}`, params),
-  submitReview: (data) => post('/api/review/submit', data),
-  updateReview: (id, data) => put(`/api/review/submit/${id}`, data),
+  getMyReviewWorks: (params, config) => get('/api/review/my/works', params, config),
+  getReviewWorkDetail: (regId, params, config) => get(`/api/review/my/works/${regId}`, params, config),
+  submitReview: (data, config) => post('/api/review/submit', data, config),
+  updateReview: (id, data, config) => put(`/api/review/submit/${id}`, data, config),
 
-  // ==================== 文件下载/预览（受控接口，带 Bearer Token）====================
-  // url 是后端返回的 /api/file/download/<type>/<md5>_<name> 格式
-  // preview=true 走内嵌（图片/PDF 浏览器内打开，docx 等不可内嵌类型仍下载）
-  // preview=false 强制下载，文件名取自 Content-Disposition
-  // fallbackName 是后端拿不到文件名时的兜底
-  downloadFile: async (url, preview = true, fallbackName = '') => {
-    const fullUrl = url
-    const token = localStorage.getItem('token')
-
-    // 先同步打开窗口，避免异步 fetch 后浏览器拦截弹窗
-    const previewWindow = preview ? window.open('', '_blank') : null
-
-    const res = await fetch(fullUrl, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-    if (!res.ok) {
-      if (previewWindow) previewWindow.close()
-      throw new Error(`下载失败: ${res.status}`)
-    }
-
-    const disp = res.headers.get('Content-Disposition') || ''
-    const match = /filename\*?=(?:UTF-8'')?([^;]+)/i.exec(disp)
-    let fileName = fallbackName
-    if (match) {
-      fileName = decodeURIComponent(match[1].replace(/^"|"$/g, '').trim())
-    }
-
-    const blob = await res.blob()
-    const canInline = /^(image\/|application\/pdf)/i.test(blob.type)
-
-    if (preview && canInline) {
-      const blobUrl = URL.createObjectURL(blob)
-      if (previewWindow) {
-        previewWindow.location.href = blobUrl
-      } else {
-        window.open(blobUrl, '_blank')
-      }
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
-    } else {
-      if (previewWindow) previewWindow.close()
-      const blobUrl = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = blobUrl
-      a.download = fileName
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
-    }
-  },
+  downloadFile,
+  openAttachment,
 }
 
 export default api

@@ -2,19 +2,22 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/api'
+import RequestIssue from '@/components/RequestIssue.vue'
 import { normalizeFileAttachments } from '@/utils/fileAttachments'
+import { listFeedback } from '@/utils/requestFeedback'
 
 const route = useRoute()
 const router = useRouter()
-const compId = Number(route.params.compId)
 const taskId = Number(route.query.task_id)
 
 const workList = ref([])
 const loading = ref(false)
+const listLoaded = ref(false)
+const loadIssue = ref(null)
+let requestSequence = 0
 const currentPage = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
-const taskStatus = ref(0)
 const statusFilter = ref('')
 
 const isIndividualComp = computed(() => {
@@ -22,21 +25,25 @@ const isIndividualComp = computed(() => {
 })
 
 const loadData = async () => {
+  const sequence = ++requestSequence
   loading.value = true
+  loadIssue.value = null
   try {
     const params = { task_id: taskId, page: currentPage.value, size: pageSize.value }
     if (statusFilter.value !== '') {
       params.status = statusFilter.value
     }
-    const res = await api.getMyReviewWorks(params)
-    const data = res.data || res
+    const res = await api.getMyReviewWorks(params, { handleErrorLocally: true })
+    if (sequence !== requestSequence) return
+    const data = res?.data || res
+    if (data?.list === undefined) throw new Error('无法读取作品列表')
     workList.value = data.list || []
     total.value = data.total || 0
-    taskStatus.value = data.task_status || 0
-  } catch {
-    workList.value = []
+    listLoaded.value = true
+  } catch (error) {
+    if (sequence === requestSequence) loadIssue.value = listFeedback(error, '作品列表', workList.value.length > 0)
   } finally {
-    loading.value = false
+    if (sequence === requestSequence) loading.value = false
   }
 }
 
@@ -69,6 +76,7 @@ onMounted(loadData)
     </div>
 
     <div class="works-table" v-loading="loading">
+      <RequestIssue :issue="loadIssue" retry @retry="loadData" />
       <el-table :data="workList" stripe style="width: 100%">
         <el-table-column v-if="!isIndividualComp" prop="team_name" label="团队名称" min-width="180" align="center" />
         <el-table-column prop="leader_name" :label="isIndividualComp ? '参赛者' : '队长'" min-width="140" align="center" />
@@ -81,7 +89,7 @@ onMounted(loadData)
                 type="primary"
                 link
                 size="small"
-                @click="api.downloadFile(file.url, true, file.name)"
+                @click="api.openAttachment(file.url, true, file.name)"
               >{{ file.name }}</el-button>
             </div>
             <span v-else>-</span>
@@ -106,7 +114,7 @@ onMounted(loadData)
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="暂无作品数据" />
+          <el-empty v-if="listLoaded && !loading && !loadIssue" description="暂无作品数据" />
         </template>
       </el-table>
 

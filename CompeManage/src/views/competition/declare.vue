@@ -233,15 +233,7 @@ const handleSave = async (formEl) => {
     });
 };
 
-const downloadDeclareFile = async (url) => {
-    try {
-        // api.downloadFile 内部已封装 window.open(blobUrl, '_blank')，不要接收返回值
-        await api.downloadFile(url, true);
-    } catch (error) {
-        ElMessage.error('文件打开失败：' + (error.message || '未知错误'));
-        console.error(error);
-    }
-};
+const downloadDeclareFile = (url) => api.openAttachment(url);
 
 // 打开负责人选择弹窗
 const openManagerSelect = () => {

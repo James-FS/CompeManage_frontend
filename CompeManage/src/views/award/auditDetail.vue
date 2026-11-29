@@ -130,13 +130,7 @@ const handleReject = async () => {
 const openCertificate = async () => {
   if (!detail.value.cert_image) return ElMessage.warning('暂无证书图片')
 
-  try {
-    // 走预览分支（api 内已封装 window.open(blobUrl, '_blank')）
-    await api.downloadFile(detail.value.cert_image, true)
-  } catch (error) {
-    if (!error.messageShown) ElMessage.error('证书预览失败：' + (error.message || '未知错误'))
-    console.error(error)
-  }
+  await api.openAttachment(detail.value.cert_image)
 }
 
 onMounted(() => {

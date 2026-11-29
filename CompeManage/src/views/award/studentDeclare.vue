@@ -10,11 +10,15 @@ import { phoneRule, emailRule } from '@/utils/validators'
 import { debounce } from '@/utils/debounce'
 import FileUploadField from '@/components/FileUploadField.vue'
 import { normalizeFileAttachments } from '@/utils/fileAttachments'
+import { studentSubmissionError } from './studentSubmissionError'
 
 const router = useRouter()
 const route = useRoute()
 const formRef = ref(null)
 const isSubmitting = ref(false)
+const submissionComplete = ref(false)
+const submitIssue = ref(null)
+const copyFeedback = ref('')
 const resubmitVersion = ref(null)
 const certFiles = ref([])
 const certificateUploading = computed(() => certFiles.value.some(file => file.status === 'uploading'))
@@ -104,6 +108,7 @@ const selectCompetition = (row) => {
   form.compName = `[${row.year}] ${row.comp_name}`
   compDialogVisible.value = false
   formRef.value?.clearValidate('compID')
+  if (submitIssue.value?.field === 'compID') submitIssue.value = null
 }
 const applyCurrentStudent = () => {
   const u = currentStudent.value
@@ -266,32 +271,49 @@ function removeMember(index) {
 
 const handleCertificateUploaded = () => {
   formRef.value?.clearValidate('certImage')
+  if (submitIssue.value?.field === 'certImage') submitIssue.value = null
   ElMessage.success('证书上传成功')
 }
 
-const downloadCertificate = (file) => api.downloadFile(file.url, false, file.name || '获奖证明')
+const downloadCertificate = (file) => api.openAttachment(file.url, false, file.name || '获奖证明')
+
+const showSubmissionIssue = (message) => {
+  submitIssue.value = { message }
+}
+
+const copyRequestID = async () => {
+  const issue = submitIssue.value
+  try {
+    await navigator.clipboard.writeText(issue.requestID)
+    if (submitIssue.value === issue) copyFeedback.value = '已复制'
+  } catch {
+    if (submitIssue.value === issue) copyFeedback.value = '复制失败，请手动复制编号'
+  }
+}
 
 const handleSubmit = async () => {
-  if (!formRef.value) return
-  if (certificateUploading.value) return ElMessage.warning('请等待证明文件上传完成')
+  if (!formRef.value || isSubmitting.value || submissionComplete.value) return
+  submitIssue.value = null
+  copyFeedback.value = ''
+  if (certificateUploading.value) return showSubmissionIssue('请等待证明文件上传完成')
   await formRef.value.validate(async (valid) => {
-    if (valid) {
-      if (form.participationType === 'team' && form.members.length === 0) return ElMessage.error('团队赛请至少添加一名团队成员')
-      if (!form.advisors.length || form.advisors.some(a => !a.name.trim())) return ElMessage.error('请选择指导老师')
+    if (valid && !isSubmitting.value && !submissionComplete.value) {
+      if (form.participationType === 'team' && form.members.length === 0) return showSubmissionIssue('团队赛请至少添加一名团队成员')
+      if (!form.advisors.length || form.advisors.some(a => !a.name.trim())) return showSubmissionIssue('请选择指导老师')
       const participantLabel = form.participationType === 'individual' ? '本人' : '队长'
       // 检查参赛人信息
       if (!form.leader.name) {
-        ElMessage.error(`请先填写${participantLabel}信息`)
+        showSubmissionIssue(`请先填写${participantLabel}信息`)
         return
       }
 
       //  检查队长手机号和邮箱
       if (!form.leader.phone) {
-        ElMessage.error(`请填写${participantLabel}手机号`)
+        showSubmissionIssue(`请填写${participantLabel}手机号`)
         return
       }
       if (!form.leader.email) {
-        ElMessage.error(`请填写${participantLabel}邮箱`)
+        showSubmissionIssue(`请填写${participantLabel}邮箱`)
         return
       }
 
@@ -299,11 +321,11 @@ const handleSubmit = async () => {
       for (let i = 0; i < form.members.length; i++) {
         const member = form.members[i]
         if (!member.phone) {
-          ElMessage.error(`成员${i + 1}的手机号不能为空`)
+          showSubmissionIssue(`成员${i + 1}的手机号不能为空`)
           return
         }
         if (!member.email) {
-          ElMessage.error(`成员${i + 1}的邮箱不能为空`)
+          showSubmissionIssue(`成员${i + 1}的邮箱不能为空`)
           return
         }
       }
@@ -346,7 +368,8 @@ const handleSubmit = async () => {
 
         const res = await api.submitAward(payload)
 
-        if (res.code === 200) {
+        if (res?.code === 200) {
+          submissionComplete.value = true
           ElMessage.success({
             message: '补录申报成功！',
             duration: 2000
@@ -355,10 +378,10 @@ const handleSubmit = async () => {
             router.back()
           }, 2000)
         } else {
-          ElMessage.error(res.msg || '补录申报失败')
+          submitIssue.value = studentSubmissionError()
         }
       } catch (error) {
-        console.error(error)
+        if (error?.code !== 'ERR_CANCELED') submitIssue.value = studentSubmissionError(error ?? {})
       } finally {
         isSubmitting.value = false
       }
@@ -474,7 +497,7 @@ onMounted(async () => {
           <div class="form-section">
             <div class="section-title">01 赛事锁定</div>
             
-            <el-form-item label="搜索并选择赛事 (包含年份)" prop="compID">
+            <el-form-item label="搜索并选择赛事 (包含年份)" prop="compID" :error="submitIssue?.field === 'compID' ? submitIssue.message : ''">
               <el-input v-model="form.compName" readonly placeholder="请选择对应年份的赛事" @click="openCompSelect">
                 <template #append><el-button @click="openCompSelect">选择赛事</el-button></template>
               </el-input>
@@ -690,7 +713,7 @@ onMounted(async () => {
           <div class="form-section">
             <div class="section-title">04 证明件上传</div>
             
-            <el-form-item prop="certImage">
+            <el-form-item prop="certImage" :error="submitIssue?.field === 'certImage' ? submitIssue.message : ''">
               <FileUploadField
                 v-model="certFiles"
                 business-type="award_cert"
@@ -704,10 +727,21 @@ onMounted(async () => {
             </el-form-item>
           </div>
 
+          <el-alert v-if="submitIssue" class="submission-alert" type="warning" :closable="false" show-icon>
+            <p>{{ submitIssue.message }}</p>
+            <router-link v-if="submitIssue.action === 'login'" :to="{ name: 'Login' }" target="_blank" rel="noopener">在新标签页重新登录</router-link>
+            <router-link v-if="submitIssue.action === 'declarations'" :to="{ name: 'AwardStudent', query: { tab: 'declaration' } }" target="_blank" rel="noopener">查看我的申报</router-link>
+            <div v-if="submitIssue.requestID" class="submission-reference">
+              <span>问题编号 <code>{{ submitIssue.requestID }}</code></span>
+              <el-button link type="primary" native-type="button" @click="copyRequestID">复制问题编号</el-button>
+              <span v-if="copyFeedback" role="status">{{ copyFeedback }}</span>
+            </div>
+          </el-alert>
+
           <!-- 提交按钮 -->
           <div class="form-footer">
             <el-button @click="goBack" class="btn-cancel">取消申报</el-button>
-            <el-button type="primary" :loading="isSubmitting" :disabled="certificateUploading" @click="handleSubmit" class="btn-submit">
+            <el-button type="primary" :loading="isSubmitting" :disabled="certificateUploading || submissionComplete" @click="handleSubmit" class="btn-submit">
               确认提交
             </el-button>
           </div>
@@ -1144,6 +1178,38 @@ onMounted(async () => {
     word-break: break-all;
     text-align: center;
   }
+}
+
+.submission-alert {
+  margin-top: 32px;
+
+  p {
+    margin: 0;
+    color: var(--el-text-color-primary);
+  }
+
+  a {
+    color: var(--el-color-primary-dark-2);
+    text-decoration: underline;
+  }
+}
+
+.submission-reference {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  margin-top: 4px;
+  color: var(--el-text-color-regular);
+
+  code {
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+}
+
+.submission-alert + .form-footer {
+  margin-top: 20px;
 }
 
 .form-footer {
