@@ -5,7 +5,7 @@ const awards = [
   { id: 3, project_name: '驳回项目', status: 'rejected', source: 'supplement', reject_reason: '证书信息不完整' },
   { id: 4, project_name: '系统导入项目', status: 'approved', source: 'import' },
 ].map(a => ({ ...a, comp_id: 7, competition: { comp_name: '数学建模竞赛' }, award_level: '国家级一等奖', award_name: '一等奖', award_time: '2026-10-12', create_time: '2026-10-12T10:00:00+08:00' }))
-async function setup(page) {
+async function setup(page, records = awards) {
   const queries = []
   await page.addInitScript(() => {
     localStorage.setItem('token', 'student-ui-test'); localStorage.setItem('role', 'student')
@@ -20,7 +20,7 @@ async function setup(page) {
     }
     if (url.pathname === '/api/award/student/my-awards') {
       const query = Object.fromEntries(url.searchParams); queries.push(query)
-      const list = awards.filter(a => (!query.source || a.source === query.source) && (!query.status || a.status === query.status))
+      const list = records.filter(a => (!query.source || a.source === query.source) && (!query.status || a.status === query.status))
       data = { list, total: list.length }
     }
     if (url.pathname === '/api/reg/user/list') data = { list: [{ id: 1, name: '学生甲', username: '00123', college: '学院甲' }], total: 1 }
@@ -57,4 +57,45 @@ test('我的申报中的重新申报携带原项目和赛事数据', async ({ pa
   await page.getByRole('button', { name: '重新申报', exact: true }).click()
   await expect(page).toHaveURL(/award\/student\/declare\?comp_id=7/)
   await expect(page.getByPlaceholder('请输入参赛项目名称，同一赛事通过项目名称区分团队')).toHaveValue('驳回项目')
+})
+
+test('提交人可以撤回待审核申报并打开预填的重提表单', async ({ page }) => {
+  const owned = { ...awards[0], update_time: '2026-10-12T10:10:00+08:00', can_manage_submission: true, proof_url: '/api/file/download/award_cert/example.pdf' }
+  const teammate = { ...awards[0], id: 5, project_name: '队友申报的项目' }
+  await setup(page, [owned, teammate])
+  await page.route('**/api/award/student/1/withdraw', async route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON()).toEqual({ update_time: '2026-10-12T10:10:00+08:00' })
+    Object.assign(owned, { status: 'withdrawn', withdrawn_at: '2026-10-12T10:12:00+08:00', update_time: '2026-10-12T10:12:00+08:00' })
+    await route.fulfill({ json: { code: 200, message: '申报已撤回' } })
+  })
+
+  await page.getByRole('tab', { name: '我的申报', exact: true }).click()
+  await expect(page.getByText('参赛项目：队友申报的项目')).toBeVisible()
+  await expect(page.getByRole('button', { name: '撤回申报', exact: true })).toHaveCount(1)
+  await page.getByRole('button', { name: '撤回申报', exact: true }).click()
+  await page.getByRole('button', { name: '确认撤回', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '撤回申报' })).toBeHidden()
+  await expect(page.getByText('已撤回', { exact: true })).toBeVisible()
+  await expect(page.getByText('撤回时间', { exact: false })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '撤回申报', exact: true })).toHaveCount(0)
+
+  const card = page.locator('.award-card').filter({ hasText: '参赛项目：待审核项目' })
+  const resubmit = card.getByRole('button', { name: '修改后重新提交', exact: true })
+  await expect(resubmit).toBeVisible()
+  const desktopMetadata = await card.locator('.award-meta').boundingBox()
+  const desktopButton = await resubmit.boundingBox()
+  expect(desktopButton.x).toBeGreaterThan(desktopMetadata.x + desktopMetadata.width)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mobileFooter = await card.locator('.award-footer').boundingBox()
+  const mobileMetadata = await card.locator('.award-meta').boundingBox()
+  const mobileButton = await resubmit.boundingBox()
+  expect(mobileButton.y).toBeGreaterThan(mobileMetadata.y + mobileMetadata.height)
+  expect(mobileButton.x + mobileButton.width).toBeCloseTo(mobileFooter.x + mobileFooter.width, 0)
+
+  await resubmit.click()
+  await expect(page).toHaveURL(/award\/student\/declare\?comp_id=7/)
+  await expect(page.getByPlaceholder('请输入参赛项目名称，同一赛事通过项目名称区分团队')).toHaveValue('待审核项目')
+  await expect(page.getByRole('button', { name: '选择赛事', exact: true })).toBeDisabled()
 })

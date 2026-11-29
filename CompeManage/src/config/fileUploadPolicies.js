@@ -48,9 +48,9 @@ export const fileUploadPolicies = {
   award_cert: {
     accept: awardProofTypes,
     maxSizeMb: 30,
-    maxFiles: 1,
-    multiple: false,
-    helperText: '支持 JPG、PNG、PDF、Word；单个文件不超过 30 MB。',
+    maxFiles: 5,
+    multiple: true,
+    helperText: '支持 JPG、PNG、PDF、Word。最多 5 份，每份不超过 30 MB。',
   },
   award_proof: {
     accept: awardProofTypes,
