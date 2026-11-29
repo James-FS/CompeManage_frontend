@@ -26,12 +26,11 @@ const inputRef = ref(null)
 const componentUnmounted = ref(false)
 // 组件先更新本地文件列表，再通知父组件同步 v-model。
 const files = ref([...(props.modelValue || [])])
-// 父组件主动改变 modelValue（如 initData 回填）时同步内部数组
-// 用 nextTick 延迟同步，避免 emitFiles 后被覆盖回旧数组
-watch(() => props.modelValue, async (next) => {
-  await nextTick()
-  if (next && next !== files.value) files.value = [...next]
+// 同步父组件主动回填或清空的文件列表。
+watch(() => props.modelValue, (next) => {
+  if (next !== files.value) files.value = [...(next || [])]
 })
+const activeUploads = new Map()
 const knownUrls = new Set()
 watch(files, (items) => {
   for (const item of items) {
@@ -116,12 +115,9 @@ async function addFiles(fileList) {
   }
 
   if (props.autoUpload) {
-    // Wait for the parent to pass the updated v-model back to this component.
-    await nextTick()
     for (const item of accepted) {
       if (componentUnmounted.value) break
-      // 直接传 item 引用，绕开 computed 缓存竞态（修复上传静默失败）
-      await uploadItem(item).catch(() => {})
+      await uploadItem(item.uid).catch(() => {})
     }
   }
 }
@@ -136,35 +132,55 @@ function handleDrop(event) {
   if (!props.disabled) addFiles(event.dataTransfer?.files)
 }
 
-// 2026-11-19 修复：updateItem 改为"快照式"更新——直接用传入的 item 对象作为该条目最新状态，
-// 绕开 files.value（computed ← props.modelValue）缓存刷新竞态。
-// 旧实现 files.value.map(...) 在 addFiles→uploadItem 连续调用期间读到旧数组，
-// 导致上传成功后 emit 出的新数组丢失该条目（url 不回填 → 提交时误判"请重新上传失败的作品文件"）。
-function updateItem(item, patch) {
-  const updated = { ...item, ...patch }
-  const next = files.value.map((candidate) => candidate.uid === item.uid ? updated : candidate)
+function updateItem(uid, patch) {
+  const index = files.value.findIndex((item) => item.uid === uid)
+  if (index === -1 || componentUnmounted.value) return false
+
+  const next = [...files.value]
+  next[index] = { ...next[index], ...patch }
   emitFiles(next)
+  return true
 }
 
-// 2026-11-19 修复：uploadItem 改为接收 item 对象直接操作。
-// 旧实现从 files.value（computed ← props.modelValue）按 uid 查找，而 addFiles 的
-// emitFiles(next) 到 uploadItem 之间存在 Vue computed 缓存刷新竞态——files.value
-// 仍是旧数组导致 find 不到新文件、上传静默跳过、文件停留在 status:'ready'，
-// 提交时被 workDetail 判为"请重新上传失败的作品文件"。
-async function uploadItem(item) {
+function uploadItem(uid) {
+  const active = activeUploads.get(uid)
+  if (active) return active
+
+  const job = Promise.resolve().then(() => uploadCurrentFile(uid)).finally(() => activeUploads.delete(uid))
+  activeUploads.set(uid, job)
+  return job
+}
+
+function uploadErrorMessage(error) {
+  const response = error?.response
+  const data = response?.data
+  const status = response?.status === 200 ? data?.code : response?.status
+  if (status === 401) return '登录已失效，请重新登录后再上传'
+  if (status === 413) return `文件超过上传大小限制（页面上限 ${maxSizeMb.value} MB）`
+
+  const detail = data?.message || data?.msg
+  if (typeof detail === 'string' && detail.trim()) return detail.trim()
+  if (error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') return '上传超时，请重试'
+  if (error?.request && !status) return '未收到上传响应，请检查网络后重试'
+  if (status === 403) return '服务器拒绝了上传，请联系管理员'
+  return status ? '上传未成功，请重试' : error?.message || '上传失败，请重试'
+}
+
+async function uploadCurrentFile(uid) {
+  const item = files.value.find((candidate) => candidate.uid === uid)
   if (!props.businessType) throw new Error('缺少文件业务类型')
   const rawFile = item?.raw || item?.file
   if (!item || !rawFile || item.url) return item
-  if (item.status === 'uploading') return item
 
-  updateItem(item, { status: 'uploading', progress: 0, error: '' })
+  if (!updateItem(uid, { status: 'uploading', progress: 0, error: '' })) return
 
   try {
     const response = await api.uploadFile(rawFile, props.businessType, {
       timeout: 120000,
+      handleErrorLocally: true,
       onUploadProgress: (event) => {
-        if (!event.total) return
-        updateItem(item, { progress: Math.round((event.loaded * 100) / event.total) })
+        if (!event.total || !activeUploads.has(uid)) return
+        updateItem(uid, { progress: Math.round((event.loaded * 100) / event.total) })
       },
     })
     if (response?.code !== 200 && response?.code !== 0) {
@@ -173,8 +189,6 @@ async function uploadItem(item) {
 
     const data = response?.data || {}
     if (!data.url) throw new Error('上传完成，但服务器没有返回文件地址')
-    knownUrls.add(data.url)
-
     const uploaded = {
       ...item,
       name: data.name || item.name,
@@ -187,22 +201,21 @@ async function uploadItem(item) {
       progress: 100,
       error: '',
     }
-    if (componentUnmounted.value) {
+    if (!updateItem(uid, uploaded)) {
       api.cleanupUploadedFile(data.url).catch(() => {})
-      return uploaded
+      return
     }
-    updateItem(item, uploaded)
+    knownUrls.add(data.url)
     emit('success', uploaded, response)
     return uploaded
   } catch (error) {
-    const message = error?.response?.data?.message || error?.response?.data?.msg || error?.message || '上传失败'
-    updateItem(item, { status: 'error', error: message })
-    emit('upload-error', error, item)
-    if (!error?.messageShown) {
-      ElMessage.error(`${item.name}：${message}`)
-      error.messageShown = true
-    }
-    throw error
+    const message = uploadErrorMessage(error)
+    if (!updateItem(uid, { status: 'error', error: message })) return
+    const failure = error && typeof error === 'object' ? error : new Error(message, { cause: error })
+    failure.messageShown = true
+    emit('upload-error', failure, item)
+    if (!props.showFileList) ElMessage.error(`${item.name}：${message}`)
+    throw failure
   }
 }
 
@@ -211,7 +224,7 @@ async function uploadPending() {
   const errors = []
   for (const item of pending) {
     try {
-      await uploadItem(item)
+      await uploadItem(item.uid)
     } catch (error) {
       errors.push(error)
     }
@@ -226,8 +239,7 @@ function removeFile(uid) {
 }
 
 function retryFile(uid) {
-  const item = files.value.find((candidate) => candidate.uid === uid)
-  if (item) uploadItem(item).catch(() => {})
+  uploadItem(uid).catch(() => {})
 }
 
 function previewFile(item) {
@@ -312,7 +324,7 @@ defineExpose({ uploadPending, openPicker, isUploading })
           class="file-upload-field__icon-button"
           type="button"
           aria-label="重试上传"
-          :disabled="disabled || item.status === 'uploading'"
+          :disabled="disabled"
           @click="retryFile(item.uid)"
         >
           <el-icon><Refresh /></el-icon>
@@ -326,6 +338,7 @@ defineExpose({ uploadPending, openPicker, isUploading })
         >
           <el-icon><Delete /></el-icon>
         </button>
+        <p v-if="item.status === 'error' && item.error" class="file-upload-field__error" role="alert">{{ item.error }}</p>
       </li>
     </ul>
   </div>
@@ -445,6 +458,18 @@ defineExpose({ uploadPending, openPicker, isUploading })
   border: 1px solid #e4e9f0;
   border-radius: 5px;
   background: #fff;
+}
+
+.file-upload-field__item:has(.file-upload-field__error) {
+  flex-wrap: wrap;
+}
+
+.file-upload-field__error {
+  flex: 0 0 100%;
+  margin: 0;
+  color: #9b332a;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .file-upload-field__name {

@@ -110,13 +110,13 @@ test('赛道必选、赛题必选校验，track 拼接为「赛道 / 赛题」',
 
   // 未选赛道直接提交 → 请选择赛道
   await page.getByRole('button', { name: '确认报名', exact: true }).click()
-  await expect(page.locator('.el-message').filter({ hasText: '请选择赛道' })).toBeVisible()
+  await expect(page.locator('.request-issue')).toContainText('请选择赛道')
   expect(state.submitted).toBeUndefined()
 
   // 选了赛道未选赛题（有子赛题）→ 请选择赛题
   await chooseTrack(page, '算法赛道')
   await page.getByRole('button', { name: '确认报名', exact: true }).click()
-  await expect(page.locator('.el-message').filter({ hasText: '请选择赛题' })).toBeVisible()
+  await expect(page.locator('.request-issue')).toContainText('请选择赛题')
   expect(state.submitted).toBeUndefined()
 
   // 选赛题 → 提交，track 拼接

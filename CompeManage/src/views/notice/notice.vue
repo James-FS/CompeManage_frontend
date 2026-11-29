@@ -52,15 +52,7 @@ async function fetchNoticeDetail() {
 }
 
 // 下载附件
-const downloadAttachment = async (file) => {
-  try {
-    // 强制走下载分支（保留后端返回的原始文件名）
-    await api.downloadFile(file.url, false, file.name)
-  } catch (error) {
-    ElMessage.error('附件打开失败：' + (error.message || '未知错误'))
-    console.error(error)
-  }
-}
+const downloadAttachment = (file) => api.openAttachment(file.url, false, file.name)
 
 onMounted(async() => {
   await fetchNoticeDetail()

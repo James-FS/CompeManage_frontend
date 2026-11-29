@@ -77,6 +77,22 @@ describe('request HTTP 错误分支', () => {
     expect(ElMessage.error).toHaveBeenCalledWith('没有权限访问该资源')
   })
 
+  it.each([401, 403])('由申报页处理 HTTP %s 时保留响应和当前页面', async (status) => {
+    localStorage.setItem('token', 'current')
+    const err = httpError(status, '<html></html>', '/api/award/student/supplement', { handleErrorLocally: true })
+    rejectWith(err)
+    await expect(get(err.config.url, {}, { handleErrorLocally: true })).rejects.toBe(err)
+    expect(ElMessage.error).not.toHaveBeenCalled()
+    expect(localStorage.getItem('token')).toBe('current')
+  })
+
+  it('由申报页处理业务错误时保留错误码', async () => {
+    const data = { code: 403, error_type: 'user_role_invalid', message: '角色异常' }
+    respondWith(200, data)
+    await expect(get('/api/x', {}, { handleErrorLocally: true })).rejects.toMatchObject({ response: { data } })
+    expect(ElMessage.error).not.toHaveBeenCalled()
+  })
+
   it('请求取消时不显示网络错误', async () => {
     rejectWith(new CanceledError())
     await expect(get('/api/x')).rejects.toMatchObject({ code: 'ERR_CANCELED' })

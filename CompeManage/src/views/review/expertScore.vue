@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { EditPen } from '@element-plus/icons-vue'
 import api from '@/api'
+import RequestIssue from '@/components/RequestIssue.vue'
 import { normalizeFileAttachments } from '@/utils/fileAttachments'
+import { listFeedback, submissionFeedback } from '@/utils/requestFeedback'
 
 const route = useRoute()
 const router = useRouter()
@@ -16,17 +18,24 @@ const work = ref({ team_name: '', members: [], work_attachment_url: '', submitte
 const competition = ref({ comp_name: '', comp_level: '' })
 const loading = ref(false)
 const submitting = ref(false)
+const loadIssue = ref(null)
+const submitIssue = ref(null)
 
 const form = ref({ score: null, comment: '' })
 
 const isEditing = computed(() => reviewRecord.value.status === 1)
 const workAttachments = computed(() => normalizeFileAttachments(work.value.work_attachment_url))
+const worksRoute = computed(() => competition.value.comp_id
+  ? { name: 'ExpertWorks', params: { compId: competition.value.comp_id }, query: { task_id: taskId } }
+  : '/review/expert')
 
 const loadData = async () => {
   loading.value = true
+  loadIssue.value = null
   try {
-    const res = await api.getReviewWorkDetail(regId, { task_id: taskId })
-    const data = res.data || res
+    const res = await api.getReviewWorkDetail(regId, { task_id: taskId }, { handleErrorLocally: true })
+    const data = res?.data || res
+    if (!data?.review_record?.id) throw new Error('无法加载评审记录')
     reviewRecord.value = data.review_record || {}
     work.value = data.work || {}
     competition.value = data.competition || {}
@@ -34,43 +43,46 @@ const loadData = async () => {
       form.value.score = reviewRecord.value.score
     }
     form.value.comment = reviewRecord.value.comment || ''
-  } catch {
-    ElMessage.error('加载作品详情失败')
+  } catch (error) {
+    loadIssue.value = listFeedback(error, '作品详情')
   } finally {
     loading.value = false
   }
 }
 
 const handleSubmit = async () => {
+  if (submitting.value || loading.value || !reviewRecord.value.id) return
+  submitIssue.value = null
   if (form.value.score == null || form.value.score === '') {
-    ElMessage.warning('请输入分数')
+    submitIssue.value = { text: '请输入分数。' }
     return
   }
   const score = Number(form.value.score)
   if (isNaN(score) || score < 0 || score > 100) {
-    ElMessage.warning('分数必须在 0-100 之间')
+    submitIssue.value = { text: '分数必须在 0 到 100 之间。' }
     return
   }
 
   submitting.value = true
   try {
-    if (isEditing.value) {
-      await api.updateReview(reviewRecord.value.id, { score, comment: form.value.comment })
-      ElMessage.success('评审修改成功')
-    } else {
-      await api.submitReview({ record_id: reviewRecord.value.id, score, comment: form.value.comment })
-      ElMessage.success('评审提交成功')
-    }
-    router.push(`/review/expert/works/${competition.value.comp_id || 0}?task_id=${taskId}`)
-  } catch {
-    ElMessage.error('提交失败')
+    const editing = isEditing.value
+    const config = { handleErrorLocally: true }
+    const fields = { score, comment: form.value.comment }
+    const response = editing
+      ? await api.updateReview(reviewRecord.value.id, fields, config)
+      : await api.submitReview({ record_id: reviewRecord.value.id, ...fields }, config)
+    if (response?.code !== 200 && response?.code !== 0) throw new Error('无法确认评审结果')
+    ElMessage.success(editing ? '评审修改成功' : '评审提交成功')
+    handleBack()
+  } catch (error) {
+    submitIssue.value = submissionFeedback(error, '作品列表中的评分')
   } finally {
     submitting.value = false
   }
 }
 
 const handleBack = () => {
-  router.push(`/review/expert/works/${competition.value.comp_id || 0}?task_id=${taskId}`)
+  router.push(worksRoute.value)
 }
 
 onMounted(loadData)
@@ -89,7 +101,8 @@ onMounted(loadData)
         </div>
       </template>
 
-      <el-form :model="form" label-width="100px" label-position="right" class="score-form">
+      <RequestIssue :issue="loadIssue" retry @retry="loadData" />
+      <el-form v-if="reviewRecord.id" :model="form" :disabled="submitting" label-width="100px" label-position="right" class="score-form">
         <div class="form-section-title">赛事信息</div>
 
         <el-form-item label="赛事名称">
@@ -119,7 +132,7 @@ onMounted(loadData)
             type="primary"
             link
             size="small"
-            @click="api.downloadFile(file.url, true, file.name)"
+            @click="api.openAttachment(file.url, true, file.name)"
           >
             {{ file.name || '查看作品' }}
           </el-button>
@@ -151,6 +164,7 @@ onMounted(loadData)
             show-word-limit
           />
         </el-form-item>
+        <RequestIssue :issue="submitIssue" :status-to="worksRoute" status-label="查看作品列表" />
         <el-form-item>
           <el-button type="primary" :loading="submitting" @click="handleSubmit">
             {{ isEditing ? '修改评审' : '提交评审' }}

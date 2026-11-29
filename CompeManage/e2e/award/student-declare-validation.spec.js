@@ -184,7 +184,7 @@ test('证书上传失败提示；学生弹窗搜索/重置/分页', async ({ pag
   await page.locator('input[type=file]').setInputFiles({
     name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 t'),
   })
-  await toast(page, '上传失败，请重试')
+  await expect(page.locator('.file-upload-field__error')).toContainText('上传')
 
   // 弹窗搜索/重置/分页（走成员选择入口）
   await page.getByText('团队赛', { exact: true }).click()

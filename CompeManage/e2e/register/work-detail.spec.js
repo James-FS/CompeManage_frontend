@@ -108,13 +108,13 @@ test('上传成功追加与失败双分支', async ({ page }) => {
 test('上传失败双分支', async ({ page }) => {
   await setup(page, { windowOpen: true, uploadFail: true })
   await page.locator('input[type=file]').setInputFiles({ name: 'x.zip', mimeType: 'application/zip', buffer: Buffer.from('z') })
-  await toast(page, /服务器内部错误|上传失败/)
+  await expect(page.locator('.file-upload-field__error')).toContainText('上传失败')
 })
 
 test('提交：空列表警告', async ({ page }) => {
   await setup(page, { windowOpen: true, noWork: true })
   await page.getByRole('button', { name: /提交/ }).first().click()
-  await toast(page, '请至少上传一份作品文件')
+  await expect(page.locator('.request-issue')).toContainText('请至少上传一份作品文件')
 })
 
 test('提交成功并返回', async ({ page }) => {
@@ -126,8 +126,20 @@ test('提交成功并返回', async ({ page }) => {
   await page.waitForURL((u) => u.href === 'about:blank', { timeout: 5000 })
 })
 
-test('提交失败与加载失败', async ({ page }) => {
+test('提交结果待确认，保留文件并提供核对入口', async ({ page }) => {
   await setup(page, { windowOpen: true, submitFail: true })
   await page.getByRole('button', { name: /提交/ }).first().click()
-  await toast(page, /提交服务不可用|提交失败/)
+  const issue = page.locator('.request-issue')
+  await expect(issue).toContainText('暂未确认提交结果')
+  await expect(issue.getByRole('link', { name: '查看已保存的作品' })).toHaveAttribute('href', /register\/work\/detail\/7/)
+  await expect(page.locator('.work-list-container').getByText('作品.zip')).toBeVisible()
+  await expect(page.locator('.el-message--error')).toHaveCount(0)
+})
+
+test('附件网络失败会关闭预览窗口并显示原因', async ({ page }) => {
+  await setup(page, { windowOpen: true })
+  await page.route('**/static/202601/**', route => route.abort('failed'))
+  await page.locator('.file-grid').getByText('附件.pdf').click()
+  await expect(page.locator('.el-message--warning')).toContainText('网络连接失败')
+  await expect.poll(() => page.context().pages().length).toBe(1)
 })

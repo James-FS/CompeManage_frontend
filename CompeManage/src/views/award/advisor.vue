@@ -62,8 +62,7 @@ async function save() {
 }
 async function downloadProof(file = proofFiles.value[0]) {
   if (!file?.url) return
-  try { await api.downloadFile(file.url, false, file.name || '获奖证明') }
-  catch (error) { showError(error) }
+  await api.openAttachment(file.url, false, file.name || '获奖证明')
 }
 function changesText(change) {
   const labels = { project_name: '项目名称', award_category: '获奖类别', award_name: '获奖等级', award_time: '获奖日期', proof_url: '获奖证明', remark: '备注', status: '审核状态' }
