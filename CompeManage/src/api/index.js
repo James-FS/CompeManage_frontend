@@ -131,6 +131,7 @@ export const api = {
   batchRejectAwardAudit: (ids, reason, versions) => put('/api/award/audit/batch/reject', { ids, reason, versions }),
   searchCompList: (params) => get('/api/award/comp/list', params),
   submitAward: (data) => post('/api/award/student/supplement', data, { handleErrorLocally: true }),
+  withdrawStudentAward: (id, updateTime) => put(`/api/award/student/${id}/withdraw`, { update_time: updateTime }, { handleErrorLocally: true }),
 
   // ==================== 赛事总结相关 ====================
   getSummaryList: (params) => get('/api/summary/list', params),
