@@ -9,8 +9,11 @@ const statuses = { draft: '待审核', rejected: '已退回', approved: '已通�
 function rows(change) {
   try {
     const before = JSON.parse(change.before), after = JSON.parse(change.after)
-    const display = (key, value) => key === 'status' ? (statuses[value] || value) : (value || '空')
-    return Object.keys(fields).filter(key => before[key] !== after[key]).map(key => ({ field: fields[key], before: display(key, before[key]), after: display(key, after[key]) }))
+    const display = (key, value) => {
+      if (key === 'status') return statuses[value] || value
+      return Array.isArray(value) ? value.join('、') : value || '空'
+    }
+    return Object.keys(fields).filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key])).map(key => ({ field: fields[key], before: display(key, before[key]), after: display(key, after[key]) }))
   } catch { return [] }
 }
 async function open() {

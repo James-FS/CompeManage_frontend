@@ -24,7 +24,7 @@ export function studentSubmissionError({ response } = {}) {
     return { ...issue, message: '本赛事已有相关获奖记录。若需更正，请联系学科竞赛管理员。' }
   }
   if (data?.error_type === 'award_proof_unusable') {
-    return { ...issue, message: '当前证明材料无法用于这次申报，请重新上传后提交。', field: 'certImage' }
+    return { ...issue, message: serverMessage || '当前证明材料无法用于这次申报，请重新上传后提交。', field: 'certImage' }
   }
   if (data?.error_type === 'award_competition_missing') {
     return { ...issue, message: '所选赛事已无法使用，请重新选择赛事。', field: 'compID' }

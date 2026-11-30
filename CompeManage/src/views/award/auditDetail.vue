@@ -17,11 +17,13 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/api'
+import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
 
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const detail = ref({})
+const proofAttachments = computed(() => normalizeAwardProofAttachments(detail.value.proof_urls, detail.value.cert_image))
 
 // 驳回弹窗控制
 const rejectDialogVisible = ref(false)
@@ -34,6 +36,7 @@ const statusMap = {
   0: { label: '待审核', type: 'warning', icon: Timer },
   1: { label: '已通过', type: 'success', icon: CircleCheck },
   2: { label: '已驳回', type: 'danger', icon: CircleClose },
+  3: { label: '已撤回', type: 'info', icon: ArrowLeft },
 }
 
 const levelLabelMap = {
@@ -126,12 +129,7 @@ const handleReject = async () => {
   }
 }
 
-// --- 证书预览 ---
-const openCertificate = async () => {
-  if (!detail.value.cert_image) return ElMessage.warning('暂无证书图片')
-
-  await api.openAttachment(detail.value.cert_image)
-}
+const openCertificate = (file) => api.openAttachment(file.url, false, file.name)
 
 onMounted(() => {
   fetchDetail()
@@ -260,20 +258,18 @@ onMounted(() => {
       <div class="info-section">
         <h3 class="section-title">证明材料</h3>
 
-        <div v-if="detail.cert_image" class="certificate-box" @click="openCertificate">
-          <div class="cert-preview">
-            <img :src="detail.cert_image" :alt="detail.award_specific" class="cert-image" />
-          </div>
-          <div class="cert-info">
-            <div class="cert-name">获奖证书</div>
-            <div class="cert-desc">点击查看大图或下载</div>
-          </div>
-          <el-icon class="download-icon"><Download /></el-icon>
-        </div>
+        <ul v-if="proofAttachments.length" class="certificate-list">
+          <li v-for="file in proofAttachments" :key="file.url">
+            <button class="certificate-box" type="button" @click="openCertificate(file)">
+              <span class="cert-name">{{ file.name }}</span>
+              <el-icon class="download-icon" aria-hidden="true"><Download /></el-icon>
+            </button>
+          </li>
+        </ul>
 
         <div v-else class="empty-box">
           <el-icon><Trophy /></el-icon>
-          <div>暂无证书图片</div>
+          <div>暂无证明材料</div>
         </div>
       </div>
 
@@ -487,9 +483,21 @@ onMounted(() => {
 }
 
 /* ====== 证书卡片 ====== */
+.certificate-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .certificate-box {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  background-color: #fff;
   border: 1px solid #ebeef5;
   border-radius: var(--card-radius);
   padding: 16px;
@@ -500,45 +508,12 @@ onMounted(() => {
   &:hover {
     border-color: var(--primary-color);
     background-color: #f0fdfa;
-
-    .cert-preview {
-      box-shadow: var(--primary-btn-shadow);
-    }
   }
 
-  .cert-preview {
-    flex-shrink: 0;
-    width: 80px;
-    height: 80px;
-    border-radius: var(--card-radius);
-    overflow: hidden;
-    background: #f5f7fa;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: box-shadow 0.3s;
-
-    .cert-image {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-  }
-
-  .cert-info {
-    flex: 1;
-
-    .cert-name {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-primary);
-      margin-bottom: 4px;
-    }
-
-    .cert-desc {
-      font-size: 12px;
-      color: #909399;
-    }
+  .cert-name {
+    font-size: 14px;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
   }
 
   .download-icon {
@@ -628,14 +603,5 @@ onMounted(() => {
     align-items: flex-start;
   }
 
-  .certificate-box {
-    flex-direction: column;
-    align-items: flex-start;
-
-    .cert-preview {
-      width: 100%;
-      height: 200px;
-    }
-  }
 }
 </style>

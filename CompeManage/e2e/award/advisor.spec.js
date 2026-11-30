@@ -77,7 +77,7 @@ test('upload keeps the project dialog open until completion', async ({ page }) =
   } finally { releaseUpload() }
   await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeEnabled()
   await dialog.getByRole('button', { name: '保存并送审', exact: true }).click()
-  await expect.poll(() => submitted()?.proof_url).toBe(newProof)
+  await expect.poll(() => submitted()?.proof_urls).toEqual(['/api/file/download/award_proof/proof.pdf', newProof])
 })
 
 test('移除原获奖证明后必须重新上传才能送审', async ({ page }) => {

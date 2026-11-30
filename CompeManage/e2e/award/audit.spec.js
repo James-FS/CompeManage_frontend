@@ -31,6 +31,20 @@ test('负责人快捷通过申报后更新审核状态', async ({ page }) => {
   await expect(row.getByText('已通过', { exact: true })).toBeVisible()
 })
 
+test('审核详情显示每份证明材料并打开所选附件', async ({ page }) => {
+  await setup(page)
+  const base = '/api/file/download/award_cert/01234567890123456789012345678901_'
+  const urls = [`${base}certificate.pdf`, `${base}results.docx`]
+  await page.route('**/api/award/audit/detail/7', route => route.fulfill({ json: {
+    code: 200, data: { id: 7, status: 0, cert_image: urls[0], proof_urls: urls },
+  } }))
+  await page.goto('/#/award/audit/detail/7')
+  await expect(page.getByRole('button', { name: 'certificate.pdf' })).toBeVisible()
+  const requested = page.waitForRequest(request => new URL(request.url()).pathname === urls[1])
+  await page.getByRole('button', { name: 'results.docx' }).click()
+  await requested
+})
+
 test('快捷审核 403 只提示一次，记录仍待审核', async ({ page }) => {
   await setup(page, true)
   await page.goto('/#/award/audit')

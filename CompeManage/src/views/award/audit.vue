@@ -17,6 +17,7 @@ const statusMap = {
   0: { label: '待审核', type: 'warning' },
   1: { label: '已通过', type: 'success' },
   2: { label: '已驳回', type: 'danger' },
+  3: { label: '已撤回', type: 'info' },
 }
 
 // 获奖等级字典
@@ -217,6 +218,7 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
             <el-option label="待审核" :value="0" />
             <el-option label="已通过" :value="1" />
             <el-option label="已驳回" :value="2" />
+            <el-option label="已撤回" :value="3" />
           </el-select>
         </el-form-item>
 
@@ -428,6 +430,10 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
 
   &.status-2 {
     background-color: #ff4d4f;
+  }
+
+  &.status-3 {
+    background-color: var(--el-color-info);
   }
 }
 

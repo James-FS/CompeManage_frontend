@@ -45,6 +45,7 @@ async function fillAward(page) {
   await teacherDialog.locator('.el-table__body tr').first().getByRole('button', { name: '选择', exact: true }).click()
   await expect(page.getByText('该指导老师已添加，请勿重复选择')).toBeVisible()
   await teacherDialog.locator('.el-table__body tr').nth(1).getByRole('button', { name: '选择', exact: true }).click()
+  await expect(teacherDialog).toBeHidden()
   await page.locator('.el-form-item').filter({ hasText: '获奖类别' }).locator('.el-select').click()
   await page.getByRole('option', { name: '国家级', exact: true }).click()
   await page.locator('.el-form-item').filter({ hasText: '获奖等级' }).locator('.el-select').click()
@@ -65,14 +66,19 @@ test('个人申报使用本人信息，提交类别、项目、多位指导老�
   await fillAward(page)
   await page.getByRole('button', { name: '移除文件', exact: true }).click()
   await page.getByRole('button', { name: '确认提交' }).click()
-  await expect(page.getByText('请上传获奖证书证明', { exact: true })).toBeVisible()
+  await expect(page.getByText('请至少上传一份证明材料', { exact: true })).toBeVisible()
   expect(submitted()).toBeUndefined()
 
-  await page.locator('input[type=file]').setInputFiles({ name: 'new-proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') })
+  await page.locator('input[type=file]').setInputFiles([
+    { name: 'new-proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') },
+    { name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 supporting material') },
+  ])
   await expect(page.getByRole('button', { name: 'new-proof.pdf', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'proof.pdf', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '确认提交' }).click()
   await expect.poll(submitted).toBeTruthy()
   expect(submitted().proof_url).toBe('/new-proof.pdf')
+  expect(submitted().proof_urls).toEqual(['/new-proof.pdf', '/proof.pdf'])
   expect(submitted()).toMatchObject({ comp_id: 7, participation_type: 'individual', team_name: '智能交通项目', award_category: '国家级', award_name: '一等奖', award_level: '国家级一等奖', award_date: '2026-10-12', remark: '项目备注', advisors: [{ id: 11, username: 'T001', name: '张老师', college: '学院甲' }, { id: 12, username: 'T002', name: '李老师', college: '学院乙' }] })
   expect(submitted().members).toHaveLength(1)
   expect(submitted().members[0].student_id).toBe('00123')
@@ -114,6 +120,7 @@ test('驳回后重新申报回显团队、日期、多位指导老师和备注',
   await page.evaluate(() => sessionStorage.setItem('resubmitAward', JSON.stringify({
     comp_id: 7, team_name: '待修正项目', participation_type: 'team', award_category: '省级', award_level: '省级三等奖', award_name: '三等奖',
     award_time: '2026-10-10T00:00:00+08:00', proof_url: '/proof.pdf', remark: '回显备注',
+    proof_urls: ['/proof.pdf', '/supporting.pdf'],
     advisor_info: JSON.stringify([{ name: '指导老师甲', college: '学院甲' }, { name: '指导老师乙', college: '学院乙' }]),
     members: [{ name: '学生甲', stu_id: '00123', college: '学院甲', phone: '13800000001', email: 'a@example.com', is_leader: true }, { name: '学生乙', stu_id: '00456', college: '学院乙', phone: '13800000002', email: 'b@example.com', is_leader: false }],
   })))
@@ -126,4 +133,6 @@ test('驳回后重新申报回显团队、日期、多位指导老师和备注',
   await expect(page.getByPlaceholder('填写需要补充说明的信息（选填）')).toHaveValue('回显备注')
   await expect(page.locator('.member-card input').nth(1)).toHaveValue('00456')
   await expect(page.locator('.info-grid input').nth(3)).toHaveValue('13800000001')
+  await expect(page.getByRole('button', { name: 'proof.pdf', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'supporting.pdf', exact: true })).toBeEnabled()
 })
