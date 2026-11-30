@@ -306,7 +306,9 @@ const handleSubmit = async () => {
       if (proofURLs.some(url => !url)) return showSubmissionIssue('有证明材料未上传成功，请重试上传或移除后再提交。')
       if (new Set(proofURLs).size !== proofURLs.length) return showSubmissionIssue('证明材料重复，请移除重复文件后提交。')
       if (form.participationType === 'team' && form.members.length === 0) return showSubmissionIssue('团队赛请至少添加一名团队成员')
-      if (!form.advisors.length || form.advisors.some(a => !a.name.trim())) return showSubmissionIssue('请选择指导老师')
+      // 2026-11-30 修改：指导老师可为空（校外指导老师无法在系统选择）。
+      // 只校验已填写的指导老师姓名非空（填了但没填姓名则报错）。
+      if (form.advisors.some(a => !a.name.trim())) return showSubmissionIssue('请完善指导老师姓名')
       const participantLabel = form.participationType === 'individual' ? '本人' : '队长'
       // 检查参赛人信息
       if (!form.leader.name) {
