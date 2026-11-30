@@ -528,10 +528,12 @@ async function submitVerify() {
     return
   }
   
-  if (need_advisor.value === 2 && formData.advisorInfo.length === 0) {
-    showIssue('该赛事要求必须选择指导老师')
-    return
-  }
+  // 2026-11-30 修改：指导老师可为空（同学找不到指导老师可自己参赛）。
+  // 旧规则 need_advisor==2 强制必填，现改为可选。
+  // if (need_advisor.value === 2 && formData.advisorInfo.length === 0) {
+  //   showIssue('该赛事要求必须选择指导老师')
+  //   return
+  // }
   
   submitting.value = true
   try {
@@ -932,7 +934,7 @@ onMounted(async () => {
             <div class="section-header">
               <h3 class="section-title" style="margin: 0">
                 指导老师信息
-                <span v-if="need_advisor === 2" class="required-mark">*</span>
+                <!-- 2026-11-30 改为可选：<span v-if="need_advisor === 2" class="required-mark">*</span> -->
               </h3>
               <el-button v-if="!isReadOnly" link type="primary" @click="openStudentSelect('advisor')" :icon="Plus">
                 添加指导老师
