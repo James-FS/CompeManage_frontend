@@ -80,21 +80,11 @@ onMounted(() => {
         const role = route.query.role
         const userId = route.query.user_id
 
-        localStorage.setItem('token', token)
-        localStorage.setItem('role', role)
-        localStorage.setItem('userInfo', JSON.stringify({
+        userStore.setSession(token, role, {
             id: Number(userId) || 0,
             name: realname || username,
             username: username,
-        }))
-
-        userStore.token = token
-        userStore.role = role
-        userStore.userInfo = {
-            id: Number(userId) || 0,
-            name: realname || username,
-            username: username,
-        }
+        })
 
         ElMessage.success(`欢迎，${realname || username}`)
         router.replace('/home')

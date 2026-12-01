@@ -7,6 +7,7 @@ vi.mock('element-plus', () => ({
 }))
 import { ElMessage } from 'element-plus'
 import service, { get } from './request'
+import { setSessionTokenSource } from './sessionCredentials'
 
 // 用自定义 adapter 拦截 axios 请求，构造响应/错误分支
 const respondWith = (status, data, url = '/api/x') => {
@@ -138,5 +139,45 @@ describe('request HTTP 错误分支', () => {
     }
     await get('/api/x')
     expect(seenConfig.headers['Authorization']).toBe('Bearer unit-token')
+  })
+})
+
+describe('跨标签页切换账号', () => {
+  it('取消旧页面的请求，避免操作使用新账号的令牌', async () => {
+    const tokenSource = () => localStorage.getItem('token') || ''
+    const adapter = vi.fn()
+    setSessionTokenSource(() => 'old-account')
+    localStorage.setItem('token', 'new-account')
+    service.defaults.adapter = adapter
+    try {
+      await expect(get('/api/x')).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+      expect(adapter).not.toHaveBeenCalled()
+    } finally {
+      setSessionTokenSource(tokenSource)
+      localStorage.clear()
+    }
+  })
+
+  it('忽略换账号之后来自旧会话的未授权响应', async () => {
+    const tokenSource = () => localStorage.getItem('token') || ''
+    let finish, started
+    const sent = new Promise(resolve => { started = resolve })
+    setSessionTokenSource(() => 'old-account')
+    localStorage.setItem('token', 'old-account')
+    service.defaults.adapter = config => new Promise(resolve => {
+      finish = () => resolve({ status: 200, data: { code: 401 }, headers: {}, config })
+      started()
+    })
+    try {
+      const response = get('/api/x')
+      await sent
+      localStorage.setItem('token', 'new-account')
+      finish()
+      await expect(response).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+      expect(localStorage.getItem('token')).toBe('new-account')
+    } finally {
+      setSessionTokenSource(tokenSource)
+      localStorage.clear()
+    }
   })
 })

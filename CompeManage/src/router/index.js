@@ -527,22 +527,6 @@ const router = createRouter({
 router.beforeEach(async (to, from, next) => {
   const userStore = useUserStore()
 
-  // 首先恢复store状态(页面刷新时从localStorage恢复)
-  if (!userStore.token) {
-    userStore.restoreState()
-  }
-
-  // 设置页面标题
-  let pageTitle = '学科竞赛管理系统'
-  if (to.meta.isDynamic && userStore.role === 'school_admin') {
-    pageTitle = to.meta.schoolTitle || to.meta.title || pageTitle
-  } else if (userStore.role === 'college_admin') {
-    pageTitle = to.meta.collegeTitle || to.meta.title || pageTitle
-  } else {
-    pageTitle = to.meta.title || pageTitle
-  }
-  document.title = pageTitle
-
   // 判断是否为生产环境（服务器部署）
   const isProduction = import.meta.env.PROD
 
@@ -558,8 +542,21 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  if (userStore.token) await userStore.refreshSession({ maxAge: 5_000 })
+
+  // 设置页面标题
+  let pageTitle = '学科竞赛管理系统'
+  if (to.meta.isDynamic && userStore.role === 'school_admin') {
+    pageTitle = to.meta.schoolTitle || to.meta.title || pageTitle
+  } else if (userStore.role === 'college_admin') {
+    pageTitle = to.meta.collegeTitle || to.meta.title || pageTitle
+  } else {
+    pageTitle = to.meta.title || pageTitle
+  }
+  document.title = pageTitle
+
   // 检查是否登录
-  const token = localStorage.getItem('token')
+  const token = userStore.token
   if (!token) {
     // 生产环境：直接跳转到 CAS 认证
     if (isProduction) {
@@ -592,7 +589,12 @@ router.beforeEach(async (to, from, next) => {
     } else {
       // 无权限：轻提示并留在当前页，避免误以为平台故障
       ElMessage.error('您暂无访问该页面的权限')
-      next(from.path === '/' ? '/home' : from.path)
+      if (to.path === '/home') {
+        next({ path: '/login', query: { method: 'password' } })
+        return
+      }
+      const previousRoles = from.meta.roles
+      next(from.path === '/' || (previousRoles && !previousRoles.includes(userStore.role)) ? '/home' : from.path)
     }
   } else {
     // 没有设置roles，默认允许访问
