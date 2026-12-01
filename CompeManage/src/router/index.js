@@ -216,7 +216,7 @@ const routes = [
         path: 'advisor',
         name: 'AwardAdvisor',
         component: () => import('@/views/award/advisor.vue'),
-        meta: { title: '我的指导获奖', roles: ['teacher', 'competition_manager'] },
+        meta: { title: '我的指导获奖', roles: ['teacher', 'competition_manager', 'college_admin'] },
       },
       {
         path: 'list',
