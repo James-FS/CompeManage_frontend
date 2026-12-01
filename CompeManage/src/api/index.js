@@ -12,6 +12,7 @@ export const api = {
   // ==================== 认证相关 ====================
   // 用户登录
   login: (data) => post('/api/login', data),
+  getCurrentSession: () => get('/api/auth/me', {}, { handleErrorLocally: true, skipSessionRefresh: true, timeout: 1500 }),
 
   // ==================== 权限相关 ====================
   // 获取所有权限列表

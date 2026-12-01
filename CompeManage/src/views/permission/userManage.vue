@@ -201,23 +201,14 @@ async function saveRole() {
   if (!canSave.value) return
   saving.value = true
   try {
-    const response = await api.assignUserRole(currentUser.value.id, {
+    await api.assignUserRole(currentUser.value.id, {
       role_id: selectedRoleId.value,
       managed_college_id: selectedRoleCode.value === 'college_admin'
         ? selectedManagedCollegeId.value
         : undefined,
     })
     if (!isActive) return
-    if (response.data?.cache_refreshed === false) {
-      if (response.data?.cache_retry_queued) {
-        ElMessage.warning('角色已更新，权限缓存正在后台重试刷新')
-      } else {
-        const ttlSeconds = response.data?.cache_ttl_seconds || 300
-        ElMessage.warning(`角色已更新，但缓存刷新和重试入队均失败；旧权限最迟约 ${Math.ceil(ttlSeconds / 60)} 分钟后失效`)
-      }
-    } else {
-      ElMessage.success('角色分配成功，请通知该用户重新登录')
-    }
+    ElMessage.success('角色分配成功')
     await loadUsers({ preserveSelection: true })
   } catch (error) {
     if (isActive && !error.messageShown) ElMessage.error(error.message || '角色分配失败')

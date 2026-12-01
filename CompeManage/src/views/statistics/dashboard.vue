@@ -19,6 +19,7 @@ import api from '@/api/index'
 const router = useRouter()
 const loading = ref(false)
 const overviewError = ref('')
+const overviewPartial = ref(false)
 const trendLoading = ref(false)
 const trendMonthsRange = ref(6)
 const trendRangeError = ref('')
@@ -482,6 +483,7 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
   if (showLoading) {
     loading.value = true
     overviewError.value = ''
+    overviewPartial.value = false
   }
   if (showTrendLoading) {
     trendLoading.value = true
@@ -503,6 +505,7 @@ const fetchStatistics = async ({ showLoading = true, showTrendLoading = false } 
       }
       await nextTick()
       if (requestSequence !== statisticsRequestSequence.value) return
+      overviewPartial.value = dashboardRes.data.partial === true
       normalizeDashboardPayload(dashboardRes.data)
       return
     }
@@ -580,6 +583,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="stats-container" v-loading="loading">
     <el-alert v-if="overviewError" :title="overviewError" type="error" :closable="false" show-icon />
+    <el-alert v-else-if="overviewPartial" title="部分图表暂不可用，请稍后刷新查看。" type="warning" :closable="false" show-icon />
     <el-row :gutter="16" class="stat-cards">
       <el-col :span="4" v-for="(val, key) in {
         totalCompetitions: ['赛事总数', 'comp', Histogram],

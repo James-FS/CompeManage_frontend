@@ -1,3 +1,4 @@
+import { getRequestToken, isCurrentRequestSession } from '@/utils/sessionCredentials'
 import { ElMessage } from 'element-plus'
 
 async function responseError(response, contentType) {
@@ -47,7 +48,7 @@ export async function downloadFile(url, preview = true, fallbackName = '') {
   let opened = false
   let blobUrl
   try {
-    const token = target.origin === window.location.origin ? localStorage.getItem('token') : null
+    const token = target.origin === window.location.origin ? getRequestToken() : null
     let response
     try {
       response = await fetch(target.href, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
@@ -63,6 +64,9 @@ export async function downloadFile(url, preview = true, fallbackName = '') {
     const blob = await response.blob().catch(cause => {
       throw new Error('附件未能接收完整，请重新打开。', { cause })
     })
+    if (token !== null && !isCurrentRequestSession(token)) {
+      throw new DOMException('登录会话已变更', 'AbortError')
+    }
     blobUrl = URL.createObjectURL(blob)
     if (previewWindow && !previewWindow.closed && /^(image\/|application\/pdf)/i.test(blob.type)) {
       previewWindow.location.href = blobUrl
