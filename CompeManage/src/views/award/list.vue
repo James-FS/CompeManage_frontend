@@ -85,11 +85,14 @@ const goImport = (id) => {
 
 // 5. 按赛事年份导出省级以上获奖附件，留空则按年份分别生成工作表
 const exporting = ref(false)
+// 2026-12-02 方案A：按赛事筛选（一个赛事一个附件）
+const exportCompID = ref('')
 async function downloadExport(kind) {
   exporting.value = true
   try {
     const exportYear = filters.value.year || ''
-    const res = kind === 'projects' ? await api.exportAwardProjects(exportYear) : await api.exportAwardStudents(exportYear)
+    const compID = exportCompID.value || ''
+    const res = kind === 'projects' ? await api.exportAwardProjects(exportYear, compID) : await api.exportAwardStudents(exportYear, compID)
     // Blob 类型为 JSON 说明后端报错
     if (res.type?.includes('application/json')) {
       const errorJson = JSON.parse(await res.text())
@@ -200,6 +203,9 @@ onMounted(fetchList)
           统一导入获奖名单
         </el-button>
       </el-tooltip>
+      <el-select v-model="exportCompID" placeholder="选择赛事（留空导全部）" clearable style="width: 200px; margin-right: 10px;">
+        <el-option v-for="comp in competitions" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
+      </el-select>
       <el-button type="success" :icon="Download" :loading="exporting" @click="downloadExport('projects')">
         导出附件1：省级以上获奖项目一览表
       </el-button>
