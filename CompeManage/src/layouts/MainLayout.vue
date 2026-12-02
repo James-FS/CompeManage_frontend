@@ -136,12 +136,12 @@ const allMenus = [
     path: '/statistics',
     title: '数据统计',
     icon: DataAnalysis,
-    roles: ['school_admin', 'college_admin', 'competition_manager'],
+    roles: ['school_admin'],
     children: [
       {
         path: '/statistics/dashboard',
         title: '数据看板',
-        roles: ['school_admin', 'college_admin', 'competition_manager'],
+        roles: ['school_admin'],
       }
     ]
   },
