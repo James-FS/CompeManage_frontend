@@ -9,8 +9,7 @@ import { House, Trophy, ArrowRight, EditPen, Key, Document, Medal, DataAnalysis,
 const userStore = useUserStore()
 const route = useRoute()
 const router = useRouter()
-
-watch(() => route.fullPath, () => {
+watch([() => route.fullPath, () => userStore.scopeRevision], () => {
   if (['school_admin', 'college_admin', 'competition_manager', 'teacher'].includes(userStore.role)) {
     userStore.refreshReviewerAccess({ force: false })
   }

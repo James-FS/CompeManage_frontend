@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '@/api'
+import { checkSessionStorage, hasStoredSession } from '@/utils/sessionCredentials'
 
 export const useUserStore = defineStore('user', () => {
     // 用户信息
@@ -8,6 +9,10 @@ export const useUserStore = defineStore('user', () => {
     const token = ref('')
     const userInfo = ref(JSON.parse(localStorage.getItem('userInfo') || '{}'))
     const reviewerAccess = ref(false)
+    const scopeRevision = ref(0)
+    let accessScope
+    let sessionRequest
+    let sessionCheckedAt = 0
     let reviewerAccessRequest
     let reviewerAccessToken
     let reviewerAccessExpiresAt = 0
@@ -34,21 +39,12 @@ export const useUserStore = defineStore('user', () => {
             if (response.code === 200 && response.data) {
                 const { token: resToken, userInfo: resUserInfo } = response.data
                 
-                // 设置用户信息
-                token.value = resToken
-                role.value = resUserInfo.role
-                resetReviewerAccess()
-                userInfo.value = {
+                setSession(resToken, resUserInfo.role, {
                     id: resUserInfo.id,
                     name: resUserInfo.realname || resUserInfo.username,
                     username: resUserInfo.username
-                }
-                
-                // 保存到 localStorage
-                localStorage.setItem('token', resToken)
-                localStorage.setItem('role', resUserInfo.role)
-                localStorage.setItem('userInfo', JSON.stringify(userInfo.value))
-                
+                })
+
                 return response
             } else {
                 throw new Error(response.msg || '登录失败')
@@ -59,26 +55,82 @@ export const useUserStore = defineStore('user', () => {
         }
     }
 
-    // 登出动作
-    function logout() {
-        role.value = ''
-        token.value = ''
-        resetReviewerAccess()
-        userInfo.value = {}
-        localStorage.removeItem('token')
-        localStorage.removeItem('role')
-        localStorage.removeItem('userInfo')
+    function setSession(newToken, newRole, profile) {
+        resetSession()
+        role.value = newRole
+        token.value = newToken
+        userInfo.value = profile
+        localStorage.setItem('role', newRole)
+        localStorage.setItem('userInfo', JSON.stringify(profile))
+        localStorage.setItem('token', newToken)
     }
 
-    // 恢复store状态（从localStorage）
+    function logout() {
+        const canClearStorage = hasStoredSession(token.value)
+        role.value = ''
+        token.value = ''
+        resetSession()
+        userInfo.value = {}
+        if (canClearStorage) {
+            localStorage.removeItem('token')
+            localStorage.removeItem('role')
+            localStorage.removeItem('userInfo')
+        }
+    }
+
     function restoreState() {
-        const savedRole = localStorage.getItem('role')
         const savedToken = localStorage.getItem('token')
-        const savedUserInfo = localStorage.getItem('userInfo')
-        
-        if (savedRole) role.value = savedRole
-        if (savedToken) token.value = savedToken
-        if (savedUserInfo) userInfo.value = JSON.parse(savedUserInfo)
+        if (!savedToken) return
+        role.value = localStorage.getItem('role') || ''
+        token.value = savedToken
+        userInfo.value = JSON.parse(localStorage.getItem('userInfo') || '{}')
+    }
+
+    function resetSession() {
+        sessionRequest = undefined
+        sessionCheckedAt = 0
+        accessScope = undefined
+        resetReviewerAccess()
+    }
+
+    async function refreshSession({ maxAge = 0 } = {}) {
+        const currentToken = token.value
+        if (!currentToken || !hasStoredSession(currentToken)) {
+            checkSessionStorage()
+            return
+        }
+        if (sessionRequest?.token === currentToken) return sessionRequest.promise
+        if (accessScope && Date.now() - sessionCheckedAt < maxAge) return
+
+        const request = { token: currentToken }
+        sessionRequest = request
+        request.promise = api.getCurrentSession().then(response => {
+            if (sessionRequest !== request || localStorage.getItem('token') !== currentToken) return
+            const session = response.data
+            if (!session?.role) return
+            const changed = role.value !== session.role ||
+                (accessScope && (
+                    accessScope.managed_college_id !== session.managed_college_id ||
+                    accessScope.permission_version !== session.permission_version
+                ))
+            sessionCheckedAt = Date.now()
+            accessScope = session
+            role.value = session.role
+            localStorage.setItem('role', session.role)
+            if (changed) {
+                resetReviewerAccess()
+                scopeRevision.value++
+            }
+        }).catch(error => {
+            if (sessionRequest !== request || localStorage.getItem('token') !== currentToken) return
+            if (error.response?.status === 401 ||
+                error.response?.data?.error_type === 'user_role_invalid') {
+                logout()
+            }
+        }).finally(() => {
+            if (sessionRequest === request) sessionRequest = undefined
+        })
+        return request.promise
     }
 
     function resetReviewerAccess() {
@@ -129,10 +181,13 @@ export const useUserStore = defineStore('user', () => {
         token,
         userInfo,
         reviewerAccess,
+        scopeRevision,
         mockUsers,
         login,
+        setSession,
         logout,
         restoreState,
+        refreshSession,
         refreshReviewerAccess,
         hasPermission
     }

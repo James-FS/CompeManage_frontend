@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { getRequestToken, isCurrentRequestSession } from './sessionCredentials'
 
 // 配置后端服务器地址
 //const baseURL = 'http://localhost:8080' // 开发环境
@@ -17,8 +18,13 @@ const service = axios.create({
 // 请求拦截器
 service.interceptors.request.use(
   (config) => {
-    // 从 localStorage 获取 token
-    const token = localStorage.getItem('token')
+    let token
+    try {
+      token = getRequestToken()
+    } catch {
+      throw new axios.CanceledError('登录会话已变更', config)
+    }
+    config.sessionToken = token
     if (token) {
       config.headers['Authorization'] = `Bearer ${token}`
     }
@@ -33,8 +39,14 @@ service.interceptors.request.use(
 // 响应拦截器
 service.interceptors.response.use(
   (response) => {
+    if (response.config?.sessionToken !== undefined && !isCurrentRequestSession(response.config.sessionToken)) {
+      return Promise.reject(new axios.CanceledError('登录会话已变更', response.config))
+    }
     const res = response.data
     const isLoginRequest = response.config?.url?.includes('/api/login')
+    if (res?.code === 403 && !response.config?.skipSessionRefresh) {
+      window.dispatchEvent(new Event('auth-session-check'))
+    }
     
     // 根据后端返回的数据结构进行处理
     // 后端可能返回 { code, msg, data } 或 { code, message, data }
@@ -56,6 +68,7 @@ service.interceptors.response.use(
       if (res.code === 401) {
         localStorage.removeItem('token')
         localStorage.removeItem('userInfo')
+        localStorage.removeItem('role')
         window.location.href = '/login'
       }
       
@@ -67,7 +80,14 @@ service.interceptors.response.use(
     return res
   },
   (error) => {
-    if (axios.isCancel(error) || error.config?.handleErrorLocally) return Promise.reject(error)
+    if (axios.isCancel(error)) return Promise.reject(error)
+    if (error.config?.sessionToken !== undefined && !isCurrentRequestSession(error.config.sessionToken)) {
+      return Promise.reject(new axios.CanceledError('登录会话已变更', error.config))
+    }
+    if (error.response?.status === 403 && !error.config?.skipSessionRefresh) {
+      window.dispatchEvent(new Event('auth-session-check'))
+    }
+    if (error.config?.handleErrorLocally) return Promise.reject(error)
     console.error('响应错误:', error)
     const isLoginRequest = error.config?.url?.includes('/api/login')
     
@@ -82,6 +102,7 @@ service.interceptors.response.use(
         ElMessage.error('未登录或登录已过期，请重新登录')
         localStorage.removeItem('token')
         localStorage.removeItem('userInfo')
+        localStorage.removeItem('role')
         window.location.href = '/login'
       } else if (status === 403) {
         error.message = data?.message || data?.msg || '没有权限访问该资源'

@@ -4,7 +4,7 @@ import { useUserStore } from './user'
 
 // mock 掉 api 层：单测只验证 store 自身的状态流转
 vi.mock('@/api', () => ({
-  api: { login: vi.fn(), getMyReviewAccess: vi.fn() },
+  api: { login: vi.fn(), getMyReviewAccess: vi.fn(), getCurrentSession: vi.fn() },
 }))
 import { api } from '@/api'
 
@@ -106,4 +106,26 @@ describe('useUserStore', () => {
     expect(await lookup).toBe(false)
     expect(store.reviewerAccess).toBe(false)
   })
+  it('updates the role and refreshes the page when the server changes its scope', async () => {
+    localStorage.setItem('token', 'stored-token')
+    localStorage.setItem('role', 'teacher')
+    const store = useUserStore()
+    store.restoreState()
+    vi.mocked(api.getCurrentSession).mockResolvedValueOnce({
+      code: 200, data: { role: 'college_admin', managed_college_id: 3, permission_version: '1' },
+    })
+    await store.refreshSession()
+
+    expect(store.role).toBe('college_admin')
+    expect(localStorage.getItem('role')).toBe('college_admin')
+    const revision = store.scopeRevision
+
+    vi.mocked(api.getCurrentSession).mockResolvedValueOnce({
+      code: 200, data: { role: 'college_admin', managed_college_id: 4, permission_version: '1' },
+    })
+    await store.refreshSession()
+    expect(store.scopeRevision).toBe(revision + 1)
+    expect(store.token).toBe('stored-token')
+  })
+
 })
