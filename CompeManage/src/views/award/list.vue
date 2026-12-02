@@ -204,7 +204,7 @@ onMounted(fetchList)
         </el-button>
       </el-tooltip>
       <el-select v-model="exportCompID" placeholder="选择赛事（留空导全部）" clearable style="width: 200px; margin-right: 10px;">
-        <el-option v-for="comp in competitions" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
+        <el-option v-for="comp in compList" :key="comp.id" :label="comp.comp_name" :value="comp.id" />
       </el-select>
       <el-button type="success" :icon="Download" :loading="exporting" @click="downloadExport('projects')">
         导出附件1：省级以上获奖项目一览表
