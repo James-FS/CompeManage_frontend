@@ -351,7 +351,7 @@ const routes = [
         component: () => import('@/views/statistics/dashboard.vue'),
         meta: {
           title: '数据汇总',
-          roles: ['school_admin', 'college_admin'], // 仅限管理员查看
+          roles: ['school_admin'], // 仅限校级管理员查看
         },
       },
     ],
