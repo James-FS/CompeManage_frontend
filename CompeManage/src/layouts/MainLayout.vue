@@ -97,7 +97,7 @@ const allMenus = [
   {
     path: '/award/advisor',
     title: '我的指导获奖',
-    roles: ['teacher', 'competition_manager'],
+    roles: ['teacher', 'competition_manager', 'college_admin'],
     icon: Medal,
   },
   {
