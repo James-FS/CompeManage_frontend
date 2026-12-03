@@ -47,7 +47,7 @@ const form = reactive({
   attachmentType: null,
   enableTrack: false,  // 新增：是否启用赛道配置
   tracks: [],  // 新增：赛道列表
-  awards: ['一等奖', '二等奖', '三等奖'],
+  awards: ['特等奖', '一等奖', '二等奖', '三等奖'],
   // 专家评审配置
   needReview: false,
   reviewTimeRange: [],
@@ -369,10 +369,10 @@ async function fetchConfig() {
              ? JSON.parse(data.award_hierarchy) 
              : data.award_hierarchy
          } catch (e) {
-           form.awards = ['一等奖', '二等奖', '三等奖']
+           form.awards = ['特等奖', '一等奖', '二等奖', '三等奖']
          }
       } else {
-         form.awards = ['一等奖', '二等奖', '三等奖']
+         form.awards = ['特等奖', '一等奖', '二等奖', '三等奖']
       }
     }
   } catch (error) {

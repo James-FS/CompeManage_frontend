@@ -22,12 +22,15 @@ const statusMap = {
 
 // 获奖等级字典
 const levelMap = {
+  国家级特等奖: { label: '国家级特等奖', color: '#f56c6c' },
   国家级一等奖: { label: '国家级一等奖', color: '#f56c6c' },
   国家级二等奖: { label: '国家级二等奖', color: '#f56c6c' },
   国家级三等奖: { label: '国家级三等奖', color: '#f56c6c' },
+  省级特等奖: { label: '省级特等奖', color: '#e6a23c' },
   省级一等奖: { label: '省级一等奖', color: '#e6a23c' },
   省级二等奖: { label: '省级二等奖', color: '#e6a23c' },
   省级三等奖: { label: '省级三等奖', color: '#e6a23c' },
+  校级特等奖: { label: '校级特等奖', color: '#409eff' },
   校级一等奖: { label: '校级一等奖', color: '#409eff' },
   校级二等奖: { label: '校级二等奖', color: '#409eff' },
 }
@@ -202,12 +205,15 @@ watch([() => queryForm.page, () => queryForm.pageSize], fetchAwardList, { immedi
 
         <el-form-item label="获奖等级">
           <el-select v-model="queryForm.award_level" placeholder="全部等级" style="width: 140px" clearable @change="applyAwardFilters">
+            <el-option label="国家级特等奖" value="国家级特等奖" />
             <el-option label="国家级一等奖" value="国家级一等奖" />
             <el-option label="国家级二等奖" value="国家级二等奖" />
             <el-option label="国家级三等奖" value="国家级三等奖" />
+            <el-option label="省级特等奖" value="省级特等奖" />
             <el-option label="省级一等奖" value="省级一等奖" />
             <el-option label="省级二等奖" value="省级二等奖" />
             <el-option label="省级三等奖" value="省级三等奖" />
+            <el-option label="校级特等奖" value="校级特等奖" />
             <el-option label="校级一等奖" value="校级一等奖" />
             <el-option label="校级二等奖" value="校级二等奖" />
           </el-select>

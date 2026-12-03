@@ -398,6 +398,7 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
           <el-option label="国家级" value="国家级" />
         </el-select>
         <el-select v-model="levelFilter" placeholder="获奖等级" clearable style="width: 150px">
+          <el-option label="特等奖" value="特等奖" />
           <el-option label="一等奖" value="一等奖" />
           <el-option label="金奖" value="金奖" />
           <el-option label="冠军" value="冠军" />

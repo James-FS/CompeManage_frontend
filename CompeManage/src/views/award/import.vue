@@ -232,7 +232,7 @@ const columns = computed(() => isUnified.value ? [
   ...baseColumns,
 ] : baseColumns)
 const categories = ['校级', '校赛', '省级', '省部级', '国家级', '国际级']
-const awardLevels = ['一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军']
+const awardLevels = ['特等奖', '一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军']
 const advisorRoleLabels = {
   teacher: '教师',
   competition_manager: '赛事负责人',
@@ -391,7 +391,8 @@ const exportValidationReport = async () => {
 }
 const normalizeAwardLevel = value => {
   const text = String(value || '').replace(/[\s\u3000（）()]/g, '')
-  if (['一等奖', '一等', '冠军', '金奖', '特等奖'].some(label => text.includes(label))) return '一等奖'
+  if (['特等奖', '特等'].some(label => text.includes(label))) return '特等奖'
+  if (['一等奖', '一等', '冠军', '金奖'].some(label => text.includes(label))) return '一等奖'
   if (['二等奖', '二等', '亚军', '银奖'].some(label => text.includes(label))) return '二等奖'
   if (['三等奖', '三等', '季军', '铜奖'].some(label => text.includes(label))) return '三等奖'
   return ''
@@ -485,7 +486,7 @@ const handleFileChange = async file => {
       if (item.award_name) {
         const awardLevel = normalizeAwardLevel(item.award_name)
         if (awardLevel) item.award_name = awardLevel
-        else item.error = `获奖等级“${item.award_name}”无法识别，请选择一等奖、二等奖、三等奖、金银铜奖或冠亚季军`
+        else item.error = `获奖等级“${item.award_name}”无法识别，请选择特等奖、一等奖、二等奖、三等奖、金银铜奖或冠亚季军`
       }
       if (!Object.values(item).some(Boolean)) continue
       item.row_number = i + 1

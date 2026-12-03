@@ -34,7 +34,7 @@ const compPage = ref(1)
 const compTotal = ref(0)
 const currentStudent = ref(null)
 const categoryNote = '获奖类别：指国家级、省部级，国际级竞赛等同于国家级。'
-const levelNote = '获奖等级：指一等奖、二等奖、三等奖，冠军（金奖）、特等奖等同于一等奖，亚军（银奖）等同于二等奖，季军（铜奖）等同于三等奖。如冠亚季军、金银铜奖从一等奖获得者中决出，则按一等奖计算。'
+const levelNote = '获奖等级：指特等奖、一等奖、二等奖、三等奖，冠军（金奖）等同于一等奖，亚军（银奖）等同于二等奖，季军（铜奖）等同于三等奖。如冠亚季军、金银铜奖从一等奖获得者中决出，则按一等奖计算。'
 
 // ==================== 学生选择相关变量 ====================
 const studentDialogVisible = ref(false)
@@ -432,7 +432,7 @@ onMounted(async () => {
         resubmitVersion.value = data.update_time || null
         form.participationType = data.participation_type || ((data.members || []).length > 1 ? 'team' : 'individual')
         form.awardCategory = data.award_category || (data.award_level || '').match(/国家级|省部级|省级|校级|国际级/)?.[0] || ''
-        const lvMatch = (data.award_level || '').match(/一等奖|二等奖|三等奖/)
+        const lvMatch = (data.award_level || '').match(/特等奖|一等奖|二等奖|三等奖/)
         if (lvMatch) form.awardLevel = lvMatch[0]
         else if (data.award_level) { form.awardLevel = '其他'; form.awardLevelOther = data.award_name || data.award_level }
         form.awardDate = data.award_time?.slice(0, 10) || ''
@@ -712,7 +712,7 @@ onMounted(async () => {
               <el-form-item prop="awardLevel">
                 <template #label>获奖等级 <el-tooltip :content="levelNote" placement="top" :show-after="150"><el-icon tabindex="0" :aria-label="levelNote"><InfoFilled /></el-icon></el-tooltip></template>
                 <el-select v-model="form.awardLevel" placeholder="请选择获奖等级" style="width: 100%">
-                  <el-option v-for="level in ['一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军', '其他']" :key="level" :label="level" :value="level" />
+                  <el-option v-for="level in ['特等奖', '一等奖', '二等奖', '三等奖', '金奖', '银奖', '铜奖', '冠军', '亚军', '季军', '其他']" :key="level" :label="level" :value="level" />
                 <el-input v-if="form.awardLevel === '其他'" v-model="form.awardLevelOther" placeholder="请填写具体获奖等级（如：优胜奖）" style="margin-top: 8px" />
                 </el-select>
               </el-form-item>

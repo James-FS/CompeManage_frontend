@@ -70,7 +70,7 @@ test.describe('P0 导入边界（preview 校验 + 必要写入）', () => {
   test('IMP-004/005 preview 等级归一化金/银/铜/特等/冠亚季军', async ({ request }) => {
     const cases = [
       { raw: '金奖', expect: '一等奖' },
-      { raw: '特等奖', expect: '一等奖' },
+      { raw: '特等奖', expect: '特等奖' },
       { raw: '冠军', expect: '一等奖' },
       { raw: '银奖', expect: '二等奖' },
       { raw: '亚军', expect: '二等奖' },
