@@ -15,7 +15,12 @@ export function studentSubmissionError({ response } = {}) {
   }
   if (status === 403) {
     const hasDetail = serverMessage && !['没有权限访问该资源', '权限不足，禁止访问', 'Forbidden'].includes(serverMessage)
-    return { ...issue, message: hasDetail ? serverMessage : '本次提交被拒绝，系统未提供具体原因。请联系学科竞赛管理员。' }
+    return {
+      ...issue,
+      message: hasDetail
+        ? serverMessage
+        : '本次申报未能提交，系统未提供具体原因。请确认当前账号具备该赛事的申报权限；如仍无法提交，请联系学科竞赛管理员，并提供页面显示的问题编号（如有）及提交时间。',
+    }
   }
   if (data?.error_type === 'award_already_submitted') {
     return { ...issue, message: '你已提交该赛事的获奖申报，可在「我的申报」查看进度。', action: 'declarations' }
