@@ -6,6 +6,8 @@ import { Download, Upload, Edit, Delete } from '@element-plus/icons-vue'
 import { saveAs } from 'file-saver'
 import api from '@/api'
 import { put } from '@/utils/request'
+import { normalizeAwardProofAttachments } from '@/utils/fileAttachments'
+import { downloadFile } from '@/utils/fileDownload'
 import { useUserStore } from '@/stores/user'
 const advisorNames = value => {
   try { const data = typeof value === 'string' ? JSON.parse(value || '[]') : value; return Array.isArray(data) ? data.map(a => a.name).join('、') : '' }
@@ -40,6 +42,8 @@ const teamAdvisorsChanged = ref(false)
 const memberEdit = ref(null)
 const saving = ref(false)
 const exporting = ref(false)
+const downloadingAwardID = ref('')
+const downloadingAllAttachments = ref(false)
 const deletingAwardID = ref('')
 const colleges = ref([])
 const competitionOptions = ref([])
@@ -66,6 +70,37 @@ watch([searchKeyword, categoryFilter, levelFilter, pageSize], () => {
   clearAwardSelection()
 }, { flush: 'sync' })
 const errorMessage = e => e.response?.data?.message || e.message || '操作失败'
+const awardProofAttachments = row => normalizeAwardProofAttachments(row?.proof_urls, row?.proof_url)
+const downloadAttachmentArchive = async params => {
+  const result = await downloadFile(api.awardAttachmentsDownloadUrl(params), false)
+  if (result?.skipped > 0) {
+    ElMessage.warning(`已下载 ${result.included} 份附件，${result.skipped} 份未能读取，详情见 ZIP 内的失败清单`)
+  } else if (result?.included !== null && result?.included !== undefined) {
+    ElMessage.success(`附件下载完成，共 ${result.included} 份`)
+  }
+}
+const downloadRowAttachments = async row => {
+  if (!awardProofAttachments(row).length || downloadingAllAttachments.value || downloadingAwardID.value) return
+  downloadingAwardID.value = String(row.id)
+  try {
+    await downloadAttachmentArchive({ awardId: row.id })
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    downloadingAwardID.value = ''
+  }
+}
+const downloadAllAwardAttachments = async () => {
+  if (!compID.value || downloadingAllAttachments.value || downloadingAwardID.value) return
+  downloadingAllAttachments.value = true
+  try {
+    await downloadAttachmentArchive({ compId: compID.value })
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    downloadingAllAttachments.value = false
+  }
+}
 const upsertCompetitionOption = competition => {
   if (!competition?.id) return
   const id = String(competition.id)
@@ -411,6 +446,7 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
         </el-select>
         <el-button type="primary" :icon="Upload" @click="router.push({ name: 'AwardImport', params: { id: compID } })">导入获奖名单</el-button>
         <el-button type="success" :icon="Download" :loading="exporting" @click="handleExport">导出 Excel</el-button>
+        <el-button type="warning" plain :icon="Download" :loading="downloadingAllAttachments" :disabled="!!downloadingAwardID" @click="downloadAllAwardAttachments">下载所有附件</el-button>
         <el-button v-if="selectedAwards.length" type="danger" plain :icon="Delete" :loading="deletingAwardID === 'batch'" @click="deleteSelectedAwards">删除选中（{{ selectedAwards.length }}）</el-button>
       </div>
       <el-table ref="awardTable" v-loading="!dataLoaded" :data="teams" row-key="id" border :header-cell-style="{ textAlign: 'center' }" :cell-style="{ textAlign: 'center' }" style="margin-top: 18px" max-height="calc(100vh - 260px)" @selection-change="handleAwardSelectionChange">
@@ -422,7 +458,7 @@ onUnmounted(() => clearTimeout(competitionSearchTimer))
         <el-table-column label="获奖成员（可点击查看）" min-width="230" align="center"><template #default="{ row }"><el-button link type="primary" @click="memberTeam = row">{{ row.members.map(m => m.name).join('、') || '历史成员待核对' }}</el-button></template></el-table-column>
         <el-table-column label="指导老师" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ advisorNames(row.advisor_info) }}</template></el-table-column>
         <el-table-column prop="remark" label="备注" min-width="145" show-overflow-tooltip />
-        <el-table-column label="操作" width="190" align="center"><template #default="{ row }"><el-button v-if="row.can_edit_team" link type="primary" :icon="Edit" @click="openTeam(row)">修改</el-button><el-button v-if="row.can_delete" link type="danger" :icon="Delete" :loading="deletingAwardID === String(row.id)" :disabled="!!deletingAwardID && deletingAwardID !== String(row.id)" @click="deleteAward(row)">删除</el-button></template></el-table-column>
+        <el-table-column label="操作" width="285" align="center"><template #default="{ row }"><el-button link type="primary" :icon="Download" :loading="downloadingAwardID === String(row.id)" :disabled="!awardProofAttachments(row).length || downloadingAllAttachments || (!!downloadingAwardID && downloadingAwardID !== String(row.id))" @click="downloadRowAttachments(row)">下载附件</el-button><el-button v-if="row.can_edit_team" link type="primary" :icon="Edit" @click="openTeam(row)">修改</el-button><el-button v-if="row.can_delete" link type="danger" :icon="Delete" :loading="deletingAwardID === String(row.id)" :disabled="!!deletingAwardID && deletingAwardID !== String(row.id)" @click="deleteAward(row)">删除</el-button></template></el-table-column>
         <template #empty><el-empty v-if="dataLoaded" description="暂无数据" /></template>
       </el-table>
       <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="teamCount" :page-sizes="[10,20,50]" layout="total, sizes, prev, pager, next" style="margin-top: 18px; justify-content: flex-end" />

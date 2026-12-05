@@ -108,6 +108,12 @@ export const api = {
   // ==================== 获奖相关 ====================
   getAwardCompList: (params) => get('/api/award/list', params),
   getCompAwards: (comp_id, params) => get(`/api/award/comp-awards?comp_id=${comp_id}`, params),
+  awardAttachmentsDownloadUrl: ({ awardId, compId } = {}) => {
+    const params = new URLSearchParams()
+    if (awardId) params.set('award_id', String(awardId))
+    if (compId) params.set('comp_id', String(compId))
+    return `/api/award/attachments/download?${params.toString()}`
+  },
   deleteAward: (id) => del(`/api/award/${id}`),
   batchDeleteAwards: (comp_id, ids) => post('/api/award/batch-delete', { comp_id: Number(comp_id), ids }),
   getAwardTemplate: (comp_id) => get(`/api/award/export-template?comp_id=${comp_id}`, {}, { responseType: 'blob' }),

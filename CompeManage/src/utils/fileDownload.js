@@ -9,7 +9,7 @@ async function responseError(response, contentType) {
   let message = '未能获取附件，请从原页面重试。'
   if (status === 401) message = '登录已失效，请重新登录后再打开附件。'
   else if (status === 403) message = '当前无法访问此附件，请确认访问权限或联系管理员。'
-  else if (status === 404 || status === 410) message = '附件不存在或已失效，请联系上传者核实。'
+  else if (status === 404 || status === 410) message = detail || '附件不存在或已失效，请联系上传者核实。'
   else if (status === 400) message = detail || '附件链接无效，请从原页面重新打开。'
   else if (status === 408 || status === 504) message = '获取附件超时，请稍后重试。'
   else if (status >= 500) message = '附件服务暂不可用，请稍后重试。'
@@ -60,6 +60,8 @@ export async function downloadFile(url, preview = true, fallbackName = '') {
     if (!response.ok || (!disposition && /\bjson\b|\btext\/html\b/i.test(contentType))) {
       throw await responseError(response, contentType)
     }
+    const includedHeader = response.headers?.get('X-Attachment-Included')
+    const skippedHeader = response.headers?.get('X-Attachment-Skipped')
 
     const blob = await response.blob().catch(cause => {
       throw new Error('附件未能接收完整，请重新打开。', { cause })
@@ -79,6 +81,10 @@ export async function downloadFile(url, preview = true, fallbackName = '') {
       try { link.click() } finally { link.remove() }
     }
     setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
+    return {
+      included: includedHeader === null ? null : Number(includedHeader),
+      skipped: skippedHeader === null ? 0 : Number(skippedHeader),
+    }
   } catch (error) {
     if (blobUrl) URL.revokeObjectURL(blobUrl)
     throw error
